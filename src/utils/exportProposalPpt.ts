@@ -600,9 +600,9 @@ export async function exportProposalPpt(
       { text: '빠른 화면 전환과 반응형 데스크톱·모바일 지원' },
     ],
     [
-      { text: '데이터 저장·백업' },
-      { text: '브라우저 localStorage 자동 저장, JSON 전체 백업/복원, CSV 내보내기' },
-      { text: '로그인 없이 즉시 사용 가능하며 PC 간 데이터 이전 용이' },
+      { text: '인증 및 데이터 저장' },
+      { text: 'Firebase Auth (Google 로그인), Firebase Firestore 실시간 저장, JSON 백업/복원' },
+      { text: '계정별 보안 격리 저장 및 PC·모바일 실시간 동기화' },
     ],
     [
       { text: '계정과목 무결성' },

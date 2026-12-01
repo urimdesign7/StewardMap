@@ -541,9 +541,9 @@ export const ProposalPptView: React.FC<ProposalPptViewProps> = ({
                     <td className="py-2.5 px-4 text-slate-600">빠른 화면 전환과 반응형 데스크톱·모바일 지원</td>
                   </tr>
                   <tr>
-                    <td className="py-2.5 px-4 font-semibold text-slate-900">데이터 저장·백업</td>
-                    <td className="py-2.5 px-4 text-slate-700">localStorage 자동 저장, JSON 전체 백업/복원, CSV 내보내기</td>
-                    <td className="py-2.5 px-4 text-slate-600">로그인 없이 즉시 사용 및 PC 간 데이터 이전 용이</td>
+                    <td className="py-2.5 px-4 font-semibold text-slate-900">인증 및 데이터 저장</td>
+                    <td className="py-2.5 px-4 text-slate-700">Firebase Auth (Google 로그인), Firebase Firestore 실시간 저장, JSON 백업/복원</td>
+                    <td className="py-2.5 px-4 text-slate-600">계정별 보안 격리 저장 및 PC·모바일 실시간 동기화</td>
                   </tr>
                   <tr>
                     <td className="py-2.5 px-4 font-semibold text-slate-900">계정과목 무결성</td>

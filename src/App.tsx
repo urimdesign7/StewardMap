@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { onAuthStateChanged, signInWithPopup, signOut, User } from 'firebase/auth';
 import {
   AlertTriangle,
   BookOpen,
@@ -7,6 +8,7 @@ import {
   Download,
   FileSignature,
   LayoutDashboard,
+  LogOut,
   Menu,
   PiggyBank,
   Plus,
@@ -23,12 +25,38 @@ import { BudgetView } from './components/BudgetView';
 import { DashboardView } from './components/DashboardView';
 import { DebtSnowballView } from './components/DebtSnowballView';
 import { LedgerView } from './components/LedgerView';
+import { LoginView } from './components/LoginView';
 import { MoneyMapView } from './components/MoneyMapView';
 import { OwnershipDeedView } from './components/OwnershipDeedView';
 import { PledgeView } from './components/PledgeView';
 import { ProposalPptView } from './components/ProposalPptView';
 import { ScriptureView } from './components/ScriptureView';
 import { createEmptyState, createSampleState } from './data/defaults';
+import { auth, googleProvider } from './firebase';
+import {
+  cloudAddAccount,
+  cloudAddAdjustment,
+  cloudAddDebt,
+  cloudAddEntry,
+  cloudDeleteAccountCascade,
+  cloudDeleteAdjustment,
+  cloudDeleteDebt,
+  cloudDeleteEntry,
+  cloudRecordDebtPayment,
+  cloudReplaceAllUserData,
+  cloudSaveMoneyMap,
+  cloudSaveOwnershipDeed,
+  cloudSaveStewardshipPledge,
+  cloudSaveVerseMemo,
+  cloudToggleAdjustmentApply,
+  cloudUpdateAccount,
+  cloudUpdateDebt,
+  cloudUpdateEntry,
+  cloudUpdateProfileSettings,
+  cloudUpsertBudgetMonth,
+  ensureUserCloudInitialized,
+  subscribeUserLedger,
+} from './services/stewardshipFirestore';
 import {
   AccountCategory,
   BudgetAdjustmentItem,
@@ -42,8 +70,6 @@ import {
   VerseMemo,
 } from './types/stewardship';
 import { formatYM } from './utils/finance';
-
-const STORAGE_KEY = 'biblical_stewardship_ledger_v1';
 
 const NAV_ITEMS: {
   key: TabKey;
@@ -62,22 +88,39 @@ const NAV_ITEMS: {
   { key: 'proposal', label: '개발 제안서 PPT', group: '제안서 및 산출물', icon: Presentation },
 ];
 
-function loadInitialState(): StewardshipAppState {
-  try {
-    const raw = localStorage.getItem(STORAGE_KEY);
-    if (!raw) return createSampleState();
-    const parsed = JSON.parse(raw) as StewardshipAppState;
-    if (!parsed || !Array.isArray(parsed.accounts) || !Array.isArray(parsed.entries)) {
-      return createSampleState();
-    }
-    return parsed;
-  } catch {
-    return createSampleState();
+function getKoreanAuthErrorMessage(err: unknown): string {
+  const code = (err as { code?: string })?.code ?? '';
+  if (code === 'auth/popup-closed-by-user') {
+    return 'Google 로그인 창이 닫혔습니다. 다시 시도해 주세요.';
   }
+  if (code === 'auth/popup-blocked') {
+    return '브라우저에서 로그인 팝업이 차단되었습니다. 팝업 허용 후 다시 시도해 주세요.';
+  }
+  if (code === 'auth/cancelled-popup-request') {
+    return '이전 로그인 요청이 취소되었습니다. 다시 버튼을 눌러 주세요.';
+  }
+  if (code === 'auth/unauthorized-domain') {
+    return '현재 도메인이 인증 허용 목록에 등록되어 있지 않습니다.';
+  }
+  if (code === 'auth/network-request-failed') {
+    return '네트워크 연결을 확인한 뒤 다시 시도해 주세요.';
+  }
+  return '로그인 처리 중 오류가 발생했습니다. 잠시 후 다시 시도해 주세요.';
 }
 
 export default function App() {
-  const [state, setState] = useState<StewardshipAppState>(loadInitialState);
+  const [authReady, setAuthReady] = useState(false);
+  const [user, setUser] = useState<User | null>(null);
+  const [isSigningIn, setIsSigningIn] = useState(false);
+  const [authError, setAuthError] = useState<string | null>(null);
+  const [cloudLoading, setCloudLoading] = useState(false);
+  const [fatalError, setFatalError] = useState<Error | null>(null);
+  const [avatarError, setAvatarError] = useState(false);
+
+  const [state, setState] = useState<StewardshipAppState>(() => createEmptyState());
+  const stateRef = useRef<StewardshipAppState>(state);
+  stateRef.current = state;
+
   const [activeTab, setActiveTab] = useState<TabKey>('dashboard');
   const [ledgerOpenFormOnVisit, setLedgerOpenFormOnVisit] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
@@ -89,20 +132,132 @@ export default function App() {
   });
   const [toastMessage, setToastMessage] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const debounceTimersRef = useRef<Record<string, ReturnType<typeof setTimeout>>>({});
+
+  const clearPendingDebounces = () => {
+    for (const timer of Object.values(debounceTimersRef.current)) {
+      clearTimeout(timer);
+    }
+    debounceTimersRef.current = {};
+  };
 
   useEffect(() => {
-    try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
-    } catch {
-      // Ignore storage quota issues silently
+    return () => {
+      clearPendingDebounces();
+    };
+  }, []);
+
+  useEffect(() => {
+    setAvatarError(false);
+  }, [user?.photoURL]);
+
+  // Firebase Authentication state listener
+  useEffect(() => {
+    const unsubscribeAuth = onAuthStateChanged(auth, (firebaseUser) => {
+      clearPendingDebounces();
+      setUser(firebaseUser);
+      setAuthReady(true);
+      if (firebaseUser) {
+        setAuthError(null);
+      } else {
+        setState(createEmptyState());
+      }
+    });
+    return () => unsubscribeAuth();
+  }, []);
+
+  // Firestore real-time cloud subscription (exclusive data source)
+  useEffect(() => {
+    if (!user) {
+      setCloudLoading(false);
+      return;
     }
-  }, [state]);
+
+    let cancelled = false;
+    let unsubscribeLedger: (() => void) | null = null;
+    setCloudLoading(true);
+
+    (async () => {
+      try {
+        await ensureUserCloudInitialized(user, createSampleState());
+        if (cancelled) return;
+        unsubscribeLedger = subscribeUserLedger(
+          user.uid,
+          (nextState) => {
+            if (!cancelled) setState(nextState);
+          },
+          () => {
+            if (!cancelled) setCloudLoading(false);
+          },
+          (err) => {
+            if (!cancelled) {
+              setCloudLoading(false);
+              setFatalError(err);
+            }
+          }
+        );
+      } catch (err) {
+        if (!cancelled) {
+          setCloudLoading(false);
+          setFatalError(err instanceof Error ? err : new Error(String(err)));
+        }
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+      clearPendingDebounces();
+      if (unsubscribeLedger) unsubscribeLedger();
+    };
+  }, [user]);
 
   const showToast = (msg: string) => {
     setToastMessage(msg);
     setTimeout(() => {
       setToastMessage((prev) => (prev === msg ? null : prev));
     }, 3000);
+  };
+
+  const runCloud = (fn: () => Promise<void>) => {
+    fn().catch((err) => {
+      setFatalError(err instanceof Error ? err : new Error(String(err)));
+    });
+  };
+
+  const scheduleCloud = (key: string, fn: () => Promise<void>, delayMs = 450) => {
+    if (debounceTimersRef.current[key]) {
+      clearTimeout(debounceTimersRef.current[key]);
+    }
+    debounceTimersRef.current[key] = setTimeout(() => {
+      delete debounceTimersRef.current[key];
+      runCloud(fn);
+    }, delayMs);
+  };
+
+  const handleGoogleLogin = async () => {
+    setIsSigningIn(true);
+    setAuthError(null);
+    try {
+      await signInWithPopup(auth, googleProvider);
+      showToast('Google 계정으로 로그인되었습니다.');
+    } catch (err) {
+      setAuthError(getKoreanAuthErrorMessage(err));
+    } finally {
+      setIsSigningIn(false);
+    }
+  };
+
+  const handleLogout = async () => {
+    clearPendingDebounces();
+    setMobileMenuOpen(false);
+    try {
+      await signOut(auth);
+      setState(createEmptyState());
+      setActiveTab('dashboard');
+      showToast('로그아웃되었습니다.');
+    } catch {
+      showToast('로그아웃 중 오류가 발생했습니다.');
+    }
   };
 
   // Unique days recorded in selected month
@@ -116,6 +271,47 @@ export default function App() {
     return days.size;
   }, [state.entries, state.selectedMonth]);
 
+  // Throw async Firestore errors into React ErrorBoundary
+  if (fatalError) {
+    throw fatalError;
+  }
+
+  // Initial auth loading screen
+  if (!authReady) {
+    return (
+      <div className="min-h-screen bg-slate-50 flex flex-col items-center justify-center p-6 gap-3">
+        <div className="w-8 h-8 border-2 border-emerald-700 border-t-transparent rounded-full animate-spin" />
+        <p className="text-sm text-slate-600 font-medium">인증 상태를 확인하고 있습니다...</p>
+      </div>
+    );
+  }
+
+  // Strict Login Gate (Firebase Firestore only)
+  if (!user) {
+    return (
+      <LoginView
+        onGoogleLogin={handleGoogleLogin}
+        isSigningIn={isSigningIn}
+        errorMessage={authError}
+      />
+    );
+  }
+
+  // Initial Firestore hydration screen for signed-in user
+  if (cloudLoading) {
+    return (
+      <div className="min-h-screen bg-slate-50 flex flex-col items-center justify-center p-6 gap-3">
+        <div className="w-8 h-8 border-2 border-emerald-700 border-t-transparent rounded-full animate-spin" />
+        <p className="text-sm text-slate-700 font-semibold">
+          {user.displayName ? `${user.displayName}님의` : '내'} 청지기 가계부를 불러오는 중입니다...
+        </p>
+        <p className="text-xs text-slate-500">Firebase Firestore 데이터베이스와 실시간 동기화를 준비하고 있습니다.</p>
+      </div>
+    );
+  }
+
+  const uid = user.uid;
+
   const handleNavigate = (tab: TabKey) => {
     setLedgerOpenFormOnVisit(false);
     setActiveTab(tab);
@@ -128,74 +324,49 @@ export default function App() {
     setMobileMenuOpen(false);
   };
 
-  // Ledger handlers
+  const handleSelectMonth = (month: string) => {
+    setState((prev) => ({ ...prev, selectedMonth: month }));
+    runCloud(() => cloudUpdateProfileSettings(uid, { selectedMonth: month }));
+  };
+
+  // Ledger handlers (Firestore only)
   const handleAddEntry = (entry: Omit<LedgerEntry, 'id'>) => {
-    setState((prev) => ({
-      ...prev,
-      entries: [{ ...entry, id: `entry-${Date.now()}` }, ...prev.entries],
-    }));
-    showToast('가계부 내역이 기록되었습니다.');
+    runCloud(() => cloudAddEntry(uid, entry));
+    showToast('가계부 내역이 Firestore에 저장되었습니다.');
   };
 
   const handleUpdateEntry = (entry: LedgerEntry) => {
-    setState((prev) => ({
-      ...prev,
-      entries: prev.entries.map((e) => (e.id === entry.id ? entry : e)),
-    }));
+    runCloud(() => cloudUpdateEntry(uid, entry));
     showToast('가계부 내역이 수정되었습니다.');
   };
 
   const handleDeleteEntry = (id: string) => {
-    setState((prev) => ({
-      ...prev,
-      entries: prev.entries.filter((e) => e.id !== id),
-    }));
+    runCloud(() => cloudDeleteEntry(uid, id));
   };
 
-  // Account handlers
+  // Account handlers (Firestore only)
   const handleAddAccount = (account: Omit<AccountCategory, 'id' | 'order'>) => {
-    setState((prev) => {
-      const maxOrder = prev.accounts.reduce((m, a) => Math.max(m, a.order), 60);
-      return {
-        ...prev,
-        accounts: [
-          ...prev.accounts,
-          { ...account, id: `acct-${Date.now()}`, order: maxOrder + 1 },
-        ],
-      };
-    });
+    const maxOrder = stateRef.current.accounts.reduce((m, a) => Math.max(m, a.order), 60);
+    runCloud(() => cloudAddAccount(uid, account, maxOrder + 1));
     showToast('새 계정과목이 등록되었습니다.');
   };
 
   const handleUpdateAccount = (account: AccountCategory) => {
-    setState((prev) => ({
-      ...prev,
-      accounts: prev.accounts.map((a) => (a.id === account.id ? account : a)),
-    }));
+    runCloud(() => cloudUpdateAccount(uid, account));
   };
 
   const handleDeleteAccount = (id: string) => {
-    setState((prev) => {
-      const nextBudgets: Record<string, Record<string, number>> = {};
-      for (const [month, monthMap] of Object.entries(prev.budgets)) {
-        const rest = { ...monthMap };
-        delete rest[id];
-        nextBudgets[month] = rest;
-      }
-
-      return {
-        ...prev,
-        accounts: prev.accounts.filter((a) => a.id !== id),
-        entries: prev.entries.filter((e) => e.accountId !== id),
-        budgets: nextBudgets,
-        adjustments: prev.adjustments.filter((adj) => adj.accountId !== id),
-      };
-    });
+    const snapshotState = stateRef.current;
+    runCloud(() => cloudDeleteAccountCascade(uid, id, snapshotState));
     showToast('계정과목과 관련 자료가 모두 삭제되었습니다.');
   };
 
-  // Budget handlers
+  // Budget handlers (Firestore only)
   const handleUpdateBudgetCell = (month: string, accountId: string, amount: number) => {
+    const nextMonthAlloc = {
+      ...(stateRef.current.budgets[month] || {}),
+      [accountId]: amount,
+    };
     setState((prev) => ({
       ...prev,
       budgets: {
@@ -206,127 +377,96 @@ export default function App() {
         },
       },
     }));
+    scheduleCloud(`budget-${month}`, () => cloudUpsertBudgetMonth(uid, month, nextMonthAlloc));
   };
 
   const handleCopyPreviousBudget = (targetMonth: string) => {
-    setState((prev) => {
-      const existingMonths = Object.keys(prev.budgets).filter(
-        (m) => m !== targetMonth && Object.values(prev.budgets[m] || {}).some((v) => v > 0)
-      );
-      const sourceMonth = existingMonths.sort().reverse()[0];
-      const source = sourceMonth
-        ? prev.budgets[sourceMonth]
-        : createSampleState().budgets['2026-11'];
+    const prev = stateRef.current;
+    const existingMonths = Object.keys(prev.budgets).filter(
+      (m) => m !== targetMonth && Object.values(prev.budgets[m] || {}).some((v) => v > 0)
+    );
+    const sourceMonth = existingMonths.sort().reverse()[0];
+    const source = sourceMonth
+      ? { ...prev.budgets[sourceMonth] }
+      : { ...createSampleState().budgets['2026-11'] };
 
-      return {
-        ...prev,
-        budgets: {
-          ...prev.budgets,
-          [targetMonth]: { ...source },
-        },
-      };
-    });
+    runCloud(() => cloudUpsertBudgetMonth(uid, targetMonth, source));
     showToast(`${formatYM(targetMonth)} 예산표에 기준 예산을 불러왔습니다.`);
   };
 
   const handleAddAdjustment = (item: Omit<BudgetAdjustmentItem, 'id'>) => {
-    setState((prev) => ({
-      ...prev,
-      adjustments: [{ ...item, id: `adj-${Date.now()}` }, ...prev.adjustments],
-    }));
+    runCloud(() => cloudAddAdjustment(uid, item));
     showToast('예산 조정 실행 항목이 추가되었습니다.');
   };
 
   const handleToggleAdjustmentApply = (id: string) => {
-    setState((prev) => {
-      const target = prev.adjustments.find((a) => a.id === id);
-      if (!target) return prev;
-      const nextApplied = !target.applied;
-      const nextBudgetAmount = nextApplied ? target.targetAmount : target.currentAmount;
+    const curr = stateRef.current;
+    const target = curr.adjustments.find((a) => a.id === id);
+    if (!target) return;
+    const nextApplied = !target.applied;
+    const nextBudgetAmount = nextApplied ? target.targetAmount : target.currentAmount;
+    const nextMonthAlloc = {
+      ...(curr.budgets[target.month] || {}),
+      [target.accountId]: nextBudgetAmount,
+    };
 
-      return {
-        ...prev,
-        adjustments: prev.adjustments.map((a) =>
-          a.id === id ? { ...a, applied: nextApplied } : a
-        ),
-        budgets: {
-          ...prev.budgets,
-          [target.month]: {
-            ...(prev.budgets[target.month] || {}),
-            [target.accountId]: nextBudgetAmount,
-          },
-        },
-      };
-    });
+    runCloud(() => cloudToggleAdjustmentApply(uid, target, nextApplied, nextMonthAlloc));
   };
 
   const handleDeleteAdjustment = (id: string) => {
-    setState((prev) => ({
-      ...prev,
-      adjustments: prev.adjustments.filter((a) => a.id !== id),
-    }));
+    runCloud(() => cloudDeleteAdjustment(uid, id));
   };
 
-  // Debt handlers
+  // Debt handlers (Firestore only)
   const handleAddDebt = (debt: Omit<DebtItem, 'id'>) => {
-    setState((prev) => ({
-      ...prev,
-      debts: [...prev.debts, { ...debt, id: `debt-${Date.now()}` }],
-    }));
+    runCloud(() => cloudAddDebt(uid, debt));
     showToast('부채 항목이 등록되었습니다.');
   };
 
   const handleUpdateDebt = (debt: DebtItem) => {
-    setState((prev) => ({
-      ...prev,
-      debts: prev.debts.map((d) => (d.id === debt.id ? debt : d)),
-    }));
+    runCloud(() => cloudUpdateDebt(uid, debt));
     showToast('부채 정보가 수정되었습니다.');
   };
 
   const handleDeleteDebt = (id: string) => {
-    setState((prev) => ({
-      ...prev,
-      debts: prev.debts.filter((d) => d.id !== id),
-    }));
+    runCloud(() => cloudDeleteDebt(uid, id));
   };
 
   const handleRecordDebtPayment = (id: string, payAmount: number) => {
-    setState((prev) => {
-      const debt = prev.debts.find((d) => d.id === id);
-      if (!debt) return prev;
-      const newBalance = Math.max(0, debt.balance - payAmount);
-      const actualPaid = Math.min(debt.balance, payAmount);
-      const paymentEntry: LedgerEntry = {
-        id: `entry-debt-${Date.now()}`,
-        date: `${prev.selectedMonth}-24`,
-        group: 'debt',
-        accountId: 'debt-snowball',
-        description: `${debt.creditor} 부채 상환 반영`,
-        amount: actualPaid,
-        paymentMethod: '계좌이체',
-        memo: `잔액 ${newBalance.toLocaleString('ko-KR')}원 남음`,
-      };
-      return {
-        ...prev,
-        debts: prev.debts.map((d) => (d.id === id ? { ...d, balance: newBalance } : d)),
-        entries: actualPaid > 0 ? [paymentEntry, ...prev.entries] : prev.entries,
-      };
-    });
+    const curr = stateRef.current;
+    const debt = curr.debts.find((d) => d.id === id);
+    if (!debt) return;
+
+    runCloud(() => cloudRecordDebtPayment(uid, debt, payAmount, curr.selectedMonth));
     showToast('상환액이 대출잔액과 가계부에 반영되었습니다.');
   };
 
-  // Money Map, Deed, Pledge, Scripture handlers
+  const handleChangeSnowballExtra = (amount: number) => {
+    setState((prev) => ({ ...prev, snowballExtraMonthly: amount }));
+    scheduleCloud('snowball-extra', () =>
+      cloudUpdateProfileSettings(uid, { snowballExtraMonthly: amount })
+    );
+  };
+
+  const handleChangeSnowballMode = (mode: 'snowball' | 'avalanche' | 'manual') => {
+    setState((prev) => ({ ...prev, snowballMode: mode }));
+    runCloud(() => cloudUpdateProfileSettings(uid, { snowballMode: mode }));
+  };
+
+  // Money Map, Deed, Pledge, Scripture handlers (Firestore only)
   const handleUpdateMoneyMap = (moneyMap: MoneyMapDestination[]) => {
     setState((prev) => ({ ...prev, moneyMap }));
+    scheduleCloud('moneymap', () => cloudSaveMoneyMap(uid, moneyMap));
   };
 
   const handleUpdateDeed = (ownershipDeed: OwnershipDeedState) => {
     setState((prev) => ({ ...prev, ownershipDeed }));
+    scheduleCloud('ownership', () => cloudSaveOwnershipDeed(uid, ownershipDeed));
   };
 
   const handleUpdatePledge = (stewardshipPledge: StewardshipPledgeState) => {
     setState((prev) => ({ ...prev, stewardshipPledge }));
+    scheduleCloud('pledge', () => cloudSaveStewardshipPledge(uid, stewardshipPledge));
   };
 
   const handleUpdateVerseMemo = (verseId: string, memo: VerseMemo) => {
@@ -337,9 +477,10 @@ export default function App() {
         [verseId]: memo,
       },
     }));
+    scheduleCloud(`verse-${verseId}`, () => cloudSaveVerseMemo(uid, verseId, memo));
   };
 
-  // Backup JSON export & import
+  // Backup JSON export & import (writes directly to Firestore)
   const handleExportBackup = () => {
     const blob = new Blob([JSON.stringify(state, null, 2)], { type: 'application/json' });
     const url = URL.createObjectURL(blob);
@@ -361,8 +502,9 @@ export default function App() {
       try {
         const parsed = JSON.parse(String(reader.result)) as StewardshipAppState;
         if (parsed && Array.isArray(parsed.accounts) && Array.isArray(parsed.entries)) {
-          setState(parsed);
-          showToast('백업 파일에서 데이터를 복원했습니다.');
+          clearPendingDebounces();
+          runCloud(() => cloudReplaceAllUserData(uid, parsed));
+          showToast('백업 파일에서 Firestore 데이터를 복원했습니다.');
         } else {
           showToast('올바른 청지기 가계부 백업 파일이 아닙니다.');
         }
@@ -385,26 +527,27 @@ export default function App() {
   };
 
   const executeInitialSetup = () => {
-    try {
-      localStorage.removeItem(STORAGE_KEY);
-    } catch {
-      // Ignore storage access issues
-    }
+    clearPendingDebounces();
     const fresh = createEmptyState(initialSetupMonth);
-    setState(fresh);
+    runCloud(() => cloudReplaceAllUserData(uid, fresh));
     setInitialSetupOpen(false);
     setLedgerOpenFormOnVisit(false);
     setActiveTab('dashboard');
-    showToast(`초기세팅 완료: 모든 데이터가 삭제되고 ${formatYM(fresh.selectedMonth)} 새 가계부가 시작되었습니다.`);
+    showToast(
+      `초기세팅 완료: Firestore 데이터가 모두 초기화되고 ${formatYM(fresh.selectedMonth)} 새 가계부가 시작되었습니다.`
+    );
   };
 
   const executeSampleRestore = () => {
-    setState(createSampleState());
+    clearPendingDebounces();
+    const sample = createSampleState();
+    runCloud(() => cloudReplaceAllUserData(uid, sample));
     setPendingSampleRestore(false);
-    showToast('예시 데이터로 복원되었습니다.');
+    showToast('예시 데이터로 Firestore가 복원되었습니다.');
   };
 
   const currentNavMeta = NAV_ITEMS.find((n) => n.key === activeTab)!;
+  const userInitial = (user.displayName || user.email || '청').trim().charAt(0).toUpperCase();
 
   return (
     <div className="min-h-screen flex bg-slate-50 text-slate-900">
@@ -455,75 +598,110 @@ export default function App() {
           ))}
         </nav>
 
-        {/* Data Backup & Reset Footer inside Sidebar */}
-        <div className="p-4 border-t border-slate-200 space-y-2 bg-slate-50/70">
-          <div className="grid grid-cols-2 gap-1.5">
-            <button
-              type="button"
-              onClick={handleExportBackup}
-              className="inline-flex items-center justify-center gap-1 px-2.5 py-1.5 text-xs font-medium bg-white border border-slate-200 text-slate-700 rounded-md hover:bg-slate-100 cursor-pointer"
-            >
-              <Download className="w-3 h-3" />
-              백업 저장
-            </button>
-            <button
-              type="button"
-              onClick={() => fileInputRef.current?.click()}
-              className="inline-flex items-center justify-center gap-1 px-2.5 py-1.5 text-xs font-medium bg-white border border-slate-200 text-slate-700 rounded-md hover:bg-slate-100 cursor-pointer"
-            >
-              <Upload className="w-3 h-3" />
-              불러오기
-            </button>
-          </div>
-          <input
-            ref={fileInputRef}
-            type="file"
-            accept="application/json"
-            onChange={handleImportBackup}
-            className="hidden"
-          />
-
-          <button
-            type="button"
-            onClick={openInitialSetup}
-            className="w-full inline-flex items-center justify-center gap-1.5 px-3 py-2 text-xs font-semibold bg-white border border-red-200 text-red-700 rounded-md hover:bg-red-50 transition-colors cursor-pointer"
-          >
-            <Trash2 className="w-3.5 h-3.5" />
-            초기세팅 (전체 삭제)
-          </button>
-
-          {pendingSampleRestore ? (
-            <div className="p-2.5 bg-white border border-amber-300 rounded-lg space-y-2 text-xs">
-              <p className="text-slate-700 font-medium">기본 예시 데이터로 되돌릴까요?</p>
-              <div className="flex items-center gap-1.5">
-                <button
-                  type="button"
-                  onClick={executeSampleRestore}
-                  className="flex-1 py-1 bg-slate-900 text-white rounded font-medium cursor-pointer"
-                >
-                  확인
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setPendingSampleRestore(false)}
-                  className="flex-1 py-1 bg-slate-100 text-slate-700 rounded cursor-pointer"
-                >
-                  취소
-                </button>
+        {/* Account & Data Backup Footer inside Sidebar */}
+        <div className="p-4 border-t border-slate-200 space-y-3 bg-slate-50/70">
+          <div className="flex items-center justify-between gap-2 pb-2.5 border-b border-slate-200">
+            <div className="flex items-center gap-2.5 min-w-0">
+              {user.photoURL && !avatarError ? (
+                <img
+                  src={user.photoURL}
+                  alt={user.displayName || '사용자 프로필'}
+                  referrerPolicy="no-referrer"
+                  onError={() => setAvatarError(true)}
+                  className="w-8 h-8 rounded-full border border-slate-200 object-cover shrink-0"
+                />
+              ) : (
+                <div className="w-8 h-8 rounded-full bg-emerald-700 text-white text-xs font-bold flex items-center justify-center shrink-0">
+                  {userInitial}
+                </div>
+              )}
+              <div className="min-w-0">
+                <p className="text-xs font-semibold text-slate-900 truncate">
+                  {user.displayName || '청지기 사용자'}
+                </p>
+                <p className="text-[11px] text-slate-500 truncate">{user.email || ''}</p>
               </div>
             </div>
-          ) : (
-            <div className="flex items-center justify-end text-[11px] text-slate-500 pt-0.5">
+            <button
+              type="button"
+              onClick={handleLogout}
+              title="로그아웃"
+              aria-label="로그아웃"
+              className="p-1.5 text-slate-500 hover:text-slate-900 hover:bg-slate-200/70 rounded-md transition-colors shrink-0 cursor-pointer"
+            >
+              <LogOut className="w-4 h-4" />
+            </button>
+          </div>
+
+          <div className="space-y-2">
+            <div className="grid grid-cols-2 gap-1.5">
               <button
                 type="button"
-                onClick={() => setPendingSampleRestore(true)}
-                className="inline-flex items-center gap-1 hover:text-slate-900 cursor-pointer"
+                onClick={handleExportBackup}
+                className="inline-flex items-center justify-center gap-1 px-2.5 py-1.5 text-xs font-medium bg-white border border-slate-200 text-slate-700 rounded-md hover:bg-slate-100 cursor-pointer"
               >
-                <RotateCcw className="w-3 h-3" />
-                예시 데이터 복원
+                <Download className="w-3 h-3" />
+                백업 저장
+              </button>
+              <button
+                type="button"
+                onClick={() => fileInputRef.current?.click()}
+                className="inline-flex items-center justify-center gap-1 px-2.5 py-1.5 text-xs font-medium bg-white border border-slate-200 text-slate-700 rounded-md hover:bg-slate-100 cursor-pointer"
+              >
+                <Upload className="w-3 h-3" />
+                불러오기
               </button>
             </div>
-          )}
+            <input
+              ref={fileInputRef}
+              type="file"
+              accept="application/json"
+              onChange={handleImportBackup}
+              className="hidden"
+            />
+
+            <button
+              type="button"
+              onClick={openInitialSetup}
+              className="w-full inline-flex items-center justify-center gap-1.5 px-3 py-2 text-xs font-semibold bg-white border border-red-200 text-red-700 rounded-md hover:bg-red-50 transition-colors cursor-pointer"
+            >
+              <Trash2 className="w-3.5 h-3.5" />
+              초기세팅 (전체 삭제)
+            </button>
+
+            {pendingSampleRestore ? (
+              <div className="p-2.5 bg-white border border-amber-300 rounded-lg space-y-2 text-xs">
+                <p className="text-slate-700 font-medium">기본 예시 데이터로 되돌릴까요?</p>
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={executeSampleRestore}
+                    className="flex-1 py-1 bg-slate-900 text-white rounded font-medium cursor-pointer"
+                  >
+                    확인
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setPendingSampleRestore(false)}
+                    className="flex-1 py-1 bg-slate-100 text-slate-700 rounded cursor-pointer"
+                  >
+                    취소
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <div className="flex items-center justify-end text-[11px] text-slate-500 pt-0.5">
+                <button
+                  type="button"
+                  onClick={() => setPendingSampleRestore(true)}
+                  className="inline-flex items-center gap-1 hover:text-slate-900 cursor-pointer"
+                >
+                  <RotateCcw className="w-3 h-3" />
+                  예시 데이터 복원
+                </button>
+              </div>
+            )}
+          </div>
         </div>
       </aside>
 
@@ -566,21 +744,54 @@ export default function App() {
                 );
               })}
             </nav>
-            <div className="p-4 border-t border-slate-200 flex gap-2">
-              <button
-                type="button"
-                onClick={handleExportBackup}
-                className="flex-1 py-2 text-xs font-medium bg-slate-100 rounded-lg cursor-pointer"
-              >
-                백업 저장
-              </button>
-              <button
-                type="button"
-                onClick={openInitialSetup}
-                className="flex-1 py-2 text-xs font-semibold bg-red-50 text-red-700 border border-red-200 rounded-lg cursor-pointer"
-              >
-                초기세팅
-              </button>
+            <div className="p-4 border-t border-slate-200 space-y-2.5">
+              <div className="flex items-center justify-between gap-2 pb-2 border-b border-slate-200">
+                <div className="flex items-center gap-2 min-w-0">
+                  {user.photoURL && !avatarError ? (
+                    <img
+                      src={user.photoURL}
+                      alt={user.displayName || '사용자 프로필'}
+                      referrerPolicy="no-referrer"
+                      onError={() => setAvatarError(true)}
+                      className="w-7 h-7 rounded-full border border-slate-200 object-cover shrink-0"
+                    />
+                  ) : (
+                    <div className="w-7 h-7 rounded-full bg-emerald-700 text-white text-xs font-bold flex items-center justify-center shrink-0">
+                      {userInitial}
+                    </div>
+                  )}
+                  <div className="min-w-0">
+                    <p className="text-xs font-semibold text-slate-900 truncate">
+                      {user.displayName || '청지기 사용자'}
+                    </p>
+                    <p className="text-[11px] text-slate-500 truncate">{user.email || ''}</p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={handleLogout}
+                  className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-slate-700 bg-slate-100 rounded-md hover:bg-slate-200 whitespace-nowrap shrink-0 cursor-pointer"
+                >
+                  <LogOut className="w-3.5 h-3.5" />
+                  로그아웃
+                </button>
+              </div>
+              <div className="flex gap-2">
+                <button
+                  type="button"
+                  onClick={handleExportBackup}
+                  className="flex-1 py-2 text-xs font-medium bg-slate-100 rounded-lg cursor-pointer"
+                >
+                  백업 저장
+                </button>
+                <button
+                  type="button"
+                  onClick={openInitialSetup}
+                  className="flex-1 py-2 text-xs font-semibold bg-red-50 text-red-700 border border-red-200 rounded-lg cursor-pointer"
+                >
+                  초기세팅
+                </button>
+              </div>
             </div>
           </div>
         </div>
@@ -588,7 +799,7 @@ export default function App() {
 
       {/* Main Content Shell */}
       <div className="flex-1 lg:pl-64 flex flex-col min-w-0">
-        {/* Top Bar Contract: Context Breadcrumb + Month Selector & 1 Primary Action */}
+        {/* Top Bar Contract: Context Breadcrumb + Month Selector & Primary Actions */}
         <header className="sticky top-0 z-30 h-16 bg-white/95 backdrop-blur-xs border-b border-slate-200 px-4 sm:px-8 flex items-center justify-between gap-4 no-print">
           <div className="flex items-center gap-3 min-w-0">
             <button
@@ -616,7 +827,7 @@ export default function App() {
                 value={state.selectedMonth}
                 onChange={(e) => {
                   if (e.target.value) {
-                    setState((prev) => ({ ...prev, selectedMonth: e.target.value }));
+                    handleSelectMonth(e.target.value);
                   }
                 }}
                 className="text-xs font-mono-num font-medium text-slate-800 bg-transparent focus:outline-none cursor-pointer"
@@ -627,7 +838,7 @@ export default function App() {
             <button
               type="button"
               onClick={openInitialSetup}
-              className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium rounded-lg border border-red-200 bg-white text-red-700 hover:bg-red-50 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              className="hidden md:inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium rounded-lg border border-red-200 bg-white text-red-700 hover:bg-red-50 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
             >
               <Trash2 className="w-3.5 h-3.5" />
               <span>초기세팅</span>
@@ -636,14 +847,23 @@ export default function App() {
             <button
               type="button"
               onClick={() => handleNavigate('proposal')}
-              className={`inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium rounded-lg border transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+              className={`hidden sm:inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium rounded-lg border transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                 activeTab === 'proposal'
                   ? 'bg-slate-900 text-white border-slate-900'
                   : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-50'
               }`}
             >
               <Presentation className="w-3.5 h-3.5" />
-              <span className="hidden sm:inline">제안서 PPT</span>
+              <span>제안서 PPT</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={handleLogout}
+              className="hidden sm:inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium rounded-lg border border-slate-300 bg-white text-slate-700 hover:bg-slate-50 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              <LogOut className="w-3.5 h-3.5" />
+              <span>로그아웃</span>
             </button>
 
             <button
@@ -708,12 +928,8 @@ export default function App() {
               onUpdateDebt={handleUpdateDebt}
               onDeleteDebt={handleDeleteDebt}
               onRecordPayment={handleRecordDebtPayment}
-              onChangeSnowballExtra={(amount) =>
-                setState((prev) => ({ ...prev, snowballExtraMonthly: amount }))
-              }
-              onChangeSnowballMode={(mode) =>
-                setState((prev) => ({ ...prev, snowballMode: mode }))
-              }
+              onChangeSnowballExtra={handleChangeSnowballExtra}
+              onChangeSnowballMode={handleChangeSnowballMode}
             />
           )}
 
@@ -773,7 +989,7 @@ export default function App() {
                     가계부 초기세팅 (모든 데이터 삭제)
                   </h3>
                   <p className="text-xs text-slate-500">
-                    가계부를 처음부터 새로 시작하기 위해 현재 저장된 모든 데이터를 삭제합니다.
+                    가계부를 처음부터 새로 시작하기 위해 Firebase Firestore에 저장된 본인 계정의 모든 데이터를 삭제합니다.
                   </p>
                 </div>
               </div>

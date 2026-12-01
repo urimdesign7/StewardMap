@@ -1,0 +1,592 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Authenticated steward user profile and global ledger preferences (PII restricted to owner)",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Firebase Auth UID matching the document ID"
+        },
+        "displayName": {
+          "type": "string",
+          "maxLength": 120,
+          "description": "User display name"
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "maxLength": 200,
+          "description": "User email address (PII)"
+        },
+        "photoURL": {
+          "type": "string",
+          "maxLength": 500,
+          "description": "User profile avatar URL"
+        },
+        "selectedMonth": {
+          "type": "string",
+          "maxLength": 7,
+          "pattern": "^[0-9]{4}-[0-9]{2}$",
+          "description": "Currently selected ledger month (YYYY-MM)"
+        },
+        "snowballExtraMonthly": {
+          "type": "number",
+          "description": "Extra monthly payment allocated to debt snowball"
+        },
+        "snowballMode": {
+          "type": "string",
+          "enum": ["snowball", "avalanche", "manual"],
+          "description": "Debt repayment strategy mode"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of profile creation"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of last profile update"
+        }
+      },
+      "required": [
+        "uid",
+        "displayName",
+        "email",
+        "photoURL",
+        "selectedMonth",
+        "snowballExtraMonthly",
+        "snowballMode",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "AccountCategory": {
+      "title": "AccountCategory",
+      "description": "Chart of accounts category owned by a user",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "group": {
+          "type": "string",
+          "enum": ["income", "giving", "tax", "savings", "debt", "living"]
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60
+        },
+        "description": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "isDefault": {
+          "type": "boolean"
+        },
+        "isActive": {
+          "type": "boolean"
+        },
+        "order": {
+          "type": "number"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerId",
+        "group",
+        "name",
+        "description",
+        "isDefault",
+        "isActive",
+        "order",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "LedgerEntry": {
+      "title": "LedgerEntry",
+      "description": "Individual income or expense entry in the 30-day stewardship ledger",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "date": {
+          "type": "string",
+          "maxLength": 10,
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
+        },
+        "group": {
+          "type": "string",
+          "enum": ["income", "giving", "tax", "savings", "debt", "living"]
+        },
+        "accountId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "description": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160
+        },
+        "amount": {
+          "type": "number"
+        },
+        "paymentMethod": {
+          "type": "string",
+          "enum": ["계좌이체", "체크카드", "현금", "자동이체", "신용카드"]
+        },
+        "memo": {
+          "type": "string",
+          "maxLength": 300
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerId",
+        "date",
+        "group",
+        "accountId",
+        "description",
+        "amount",
+        "paymentMethod",
+        "memo",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "MonthlyBudget": {
+      "title": "MonthlyBudget",
+      "description": "Zero-based monthly budget allocations map keyed by accountId",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "month": {
+          "type": "string",
+          "maxLength": 7,
+          "pattern": "^[0-9]{4}-[0-9]{2}$"
+        },
+        "allocations": {
+          "type": "object",
+          "description": "Map of accountId to planned KRW amount (max 200 entries)"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["ownerId", "month", "allocations", "createdAt", "updatedAt"]
+    },
+    "BudgetAdjustment": {
+      "title": "BudgetAdjustment",
+      "description": "Monthly budget adjustment action item",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "month": {
+          "type": "string",
+          "maxLength": 7,
+          "pattern": "^[0-9]{4}-[0-9]{2}$"
+        },
+        "accountId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "currentAmount": {
+          "type": "number"
+        },
+        "targetAmount": {
+          "type": "number"
+        },
+        "actionPlan": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 300
+        },
+        "priority": {
+          "type": "string",
+          "enum": ["높음", "보통", "낮음"]
+        },
+        "applied": {
+          "type": "boolean"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerId",
+        "month",
+        "accountId",
+        "currentAmount",
+        "targetAmount",
+        "actionPlan",
+        "priority",
+        "applied",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "DebtItem": {
+      "title": "DebtItem",
+      "description": "Personal debt entry for the debt snowball strategy",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "creditor": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "debtType": {
+          "type": "string",
+          "maxLength": 60
+        },
+        "balance": {
+          "type": "number"
+        },
+        "monthlyPayment": {
+          "type": "number"
+        },
+        "interestRate": {
+          "type": "number"
+        },
+        "customPriority": {
+          "type": "number"
+        },
+        "memo": {
+          "type": "string",
+          "maxLength": 300
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerId",
+        "creditor",
+        "debtType",
+        "balance",
+        "monthlyPayment",
+        "interestRate",
+        "customPriority",
+        "memo",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "MoneyMapStep": {
+      "title": "MoneyMapStep",
+      "description": "Compass Money Map destination progress and notes",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "step": {
+          "type": "number"
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "subtitle": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "scriptureRef": {
+          "type": "string",
+          "maxLength": 100
+        },
+        "notes": {
+          "type": "string",
+          "maxLength": 2000
+        },
+        "milestones": {
+          "type": "array",
+          "description": "Bounded list of milestones (max 30 items)"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerId",
+        "step",
+        "title",
+        "subtitle",
+        "scriptureRef",
+        "notes",
+        "milestones",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "OwnershipDeed": {
+      "title": "OwnershipDeed",
+      "description": "Transfer of Ownership Deed document",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "grantorName": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "spouseOrWitness": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "date": {
+          "type": "string",
+          "maxLength": 10
+        },
+        "assets": {
+          "type": "array",
+          "description": "Bounded list of entrusted assets (max 50 items)"
+        },
+        "prayer": {
+          "type": "string",
+          "maxLength": 2000
+        },
+        "signed": {
+          "type": "boolean"
+        },
+        "signedAt": {
+          "type": "string",
+          "maxLength": 10
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerId",
+        "grantorName",
+        "spouseOrWitness",
+        "date",
+        "assets",
+        "prayer",
+        "signed",
+        "signedAt",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "StewardshipPledge": {
+      "title": "StewardshipPledge",
+      "description": "Stewardship Covenant Pledge document",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "pledgerName": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "witnessName": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "date": {
+          "type": "string",
+          "maxLength": 10
+        },
+        "clauses": {
+          "type": "array",
+          "description": "Bounded list of pledge clauses (max 20 items)"
+        },
+        "customPledge": {
+          "type": "string",
+          "maxLength": 1000
+        },
+        "signed": {
+          "type": "boolean"
+        },
+        "signedAt": {
+          "type": "string",
+          "maxLength": 10
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerId",
+        "pledgerName",
+        "witnessName",
+        "date",
+        "clauses",
+        "customPledge",
+        "signed",
+        "signedAt",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "VerseMemo": {
+      "title": "VerseMemo",
+      "description": "Personal meditation note and bookmark on a biblical finance verse",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "verseId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "bookmarked": {
+          "type": "boolean"
+        },
+        "note": {
+          "type": "string",
+          "maxLength": 1000
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["ownerId", "verseId", "bookmarked", "note", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Private user profile and global stewardship ledger settings"
+    },
+    "/users/{userId}/accounts/{accountId}": {
+      "schema": { "$ref": "#/entities/AccountCategory" },
+      "description": "User's chart of accounts categories"
+    },
+    "/users/{userId}/entries/{entryId}": {
+      "schema": { "$ref": "#/entities/LedgerEntry" },
+      "description": "User's 30-day stewardship ledger transactions"
+    },
+    "/users/{userId}/budgets/{monthId}": {
+      "schema": { "$ref": "#/entities/MonthlyBudget" },
+      "description": "User's monthly zero-based budget allocations"
+    },
+    "/users/{userId}/adjustments/{adjustmentId}": {
+      "schema": { "$ref": "#/entities/BudgetAdjustment" },
+      "description": "User's monthly budget adjustment action items"
+    },
+    "/users/{userId}/debts/{debtId}": {
+      "schema": { "$ref": "#/entities/DebtItem" },
+      "description": "User's personal debt list for snowball repayment"
+    },
+    "/users/{userId}/moneyMapSteps/{stepId}": {
+      "schema": { "$ref": "#/entities/MoneyMapStep" },
+      "description": "User's Compass Money Map destination milestones and notes"
+    },
+    "/users/{userId}/covenants/ownership": {
+      "schema": { "$ref": "#/entities/OwnershipDeed" },
+      "description": "User's Transfer of Ownership Deed"
+    },
+    "/users/{userId}/covenants/pledge": {
+      "schema": { "$ref": "#/entities/StewardshipPledge" },
+      "description": "User's Stewardship Covenant Pledge"
+    },
+    "/users/{userId}/verseMemos/{verseId}": {
+      "schema": { "$ref": "#/entities/VerseMemo" },
+      "description": "User's scripture bookmarks and meditation memos"
+    }
+  }
+}
