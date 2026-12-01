@@ -1,0 +1,151 @@
+export type MajorGroupKey =
+  | 'income'
+  | 'giving'
+  | 'tax'
+  | 'savings'
+  | 'debt'
+  | 'living';
+
+export type PaymentMethod = '계좌이체' | '체크카드' | '현금' | '자동이체' | '신용카드';
+
+export type TabKey =
+  | 'dashboard'
+  | 'moneymap'
+  | 'ledger'
+  | 'budget'
+  | 'debt'
+  | 'ownership'
+  | 'pledge'
+  | 'scripture'
+  | 'proposal';
+
+export interface AccountCategory {
+  id: string;
+  group: MajorGroupKey;
+  name: string;
+  description: string;
+  isDefault: boolean;
+  isActive: boolean;
+  order: number;
+}
+
+export interface LedgerEntry {
+  id: string;
+  date: string; // YYYY-MM-DD
+  group: MajorGroupKey;
+  accountId: string;
+  description: string;
+  amount: number;
+  paymentMethod: PaymentMethod;
+  memo?: string;
+}
+
+export interface BudgetAdjustmentItem {
+  id: string;
+  month: string; // YYYY-MM
+  accountId: string;
+  currentAmount: number;
+  targetAmount: number;
+  actionPlan: string;
+  priority: '높음' | '보통' | '낮음';
+  applied: boolean;
+}
+
+export interface DebtItem {
+  id: string;
+  creditor: string; // 채권자
+  debtType: string; // 대출 종류
+  balance: number; // 대출잔액
+  monthlyPayment: number; // 월상환액
+  interestRate: number; // 연 이자율 (%)
+  customPriority: number; // 사용자 지정 순위
+  memo?: string;
+}
+
+export interface MoneyMapMilestone {
+  id: string;
+  title: string;
+  description: string;
+  completed: boolean;
+  autoRule?: 'deed_signed' | 'pledge_signed' | 'ledger_30_days' | 'budget_created' | 'no_debt';
+}
+
+export interface MoneyMapDestination {
+  step: number;
+  title: string;
+  subtitle: string;
+  scriptureRef: string;
+  notes: string;
+  milestones: MoneyMapMilestone[];
+}
+
+export interface OwnershipAsset {
+  id: string;
+  category: string;
+  itemName: string;
+  estimatedNote: string;
+}
+
+export interface OwnershipDeedState {
+  grantorName: string;
+  spouseOrWitness: string;
+  date: string;
+  assets: OwnershipAsset[];
+  prayer: string;
+  signed: boolean;
+  signedAt: string;
+}
+
+export interface PledgeClause {
+  id: string;
+  title: string;
+  body: string;
+  checked: boolean;
+}
+
+export interface StewardshipPledgeState {
+  pledgerName: string;
+  witnessName: string;
+  date: string;
+  clauses: PledgeClause[];
+  customPledge: string;
+  signed: boolean;
+  signedAt: string;
+}
+
+export type VerseTopic =
+  | '전체'
+  | '소유권과 청지기'
+  | '드림과 나눔'
+  | '부채와 보증'
+  | '예산과 근면'
+  | '자족과 우선순위';
+
+export interface BibleVerse {
+  id: string;
+  reference: string;
+  topic: Exclude<VerseTopic, '전체'>;
+  text: string;
+  principle: string;
+}
+
+export interface VerseMemo {
+  bookmarked: boolean;
+  note: string;
+}
+
+export interface StewardshipAppState {
+  selectedMonth: string; // YYYY-MM
+  accounts: AccountCategory[];
+  entries: LedgerEntry[];
+  // budgets[YYYY-MM][accountId] = planned amount
+  budgets: Record<string, Record<string, number>>;
+  adjustments: BudgetAdjustmentItem[];
+  debts: DebtItem[];
+  snowballExtraMonthly: number;
+  snowballMode: 'snowball' | 'avalanche' | 'manual';
+  moneyMap: MoneyMapDestination[];
+  ownershipDeed: OwnershipDeedState;
+  stewardshipPledge: StewardshipPledgeState;
+  verseMemos: Record<string, VerseMemo>;
+}
