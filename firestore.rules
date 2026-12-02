@@ -69,6 +69,10 @@ service cloud.firestore {
       return m in ['snowball', 'avalanche', 'manual'];
     }
 
+    function isValidRepaymentPolicy(p) {
+      return p in ['monthly', 'interest_only', 'whenever'];
+    }
+
     // Validation Blueprints (Anti-Update-Gap)
     function isValidUserProfile(data, userId) {
       return data.keys().hasAll([
@@ -188,8 +192,8 @@ service cloud.firestore {
           'createdAt', 'updatedAt'
         ]) &&
         data.keys().hasOnly([
-          'ownerId', 'creditor', 'debtType', 'balance',
-          'monthlyPayment', 'interestRate', 'customPriority', 'memo',
+          'ownerId', 'creditor', 'debtType', 'repaymentPolicy', 'balance',
+          'monthlyPayment', 'interestRate', 'customPriority', 'dueDate', 'memo',
           'createdAt', 'updatedAt'
         ]) &&
         isValidId(data.ownerId) &&
@@ -197,10 +201,17 @@ service cloud.firestore {
         data.ownerId == request.auth.uid &&
         data.creditor is string && data.creditor.size() >= 1 && data.creditor.size() <= 80 &&
         data.debtType is string && data.debtType.size() <= 60 &&
+        (!('repaymentPolicy' in data) || isValidRepaymentPolicy(data.repaymentPolicy)) &&
         data.balance is number && data.balance >= 0 && data.balance <= 100000000000 &&
-        data.monthlyPayment is number && data.monthlyPayment >= 1 && data.monthlyPayment <= 10000000000 &&
+        data.monthlyPayment is number &&
+        data.monthlyPayment <= 10000000000 &&
+        (
+          ('repaymentPolicy' in data && data.repaymentPolicy in ['whenever', 'interest_only'] && data.monthlyPayment >= 0) ||
+          ((!('repaymentPolicy' in data) || data.repaymentPolicy == 'monthly') && data.monthlyPayment >= 1)
+        ) &&
         data.interestRate is number && data.interestRate >= 0 && data.interestRate <= 100 &&
         data.customPriority is number && data.customPriority >= 1 && data.customPriority <= 1000 &&
+        (!('dueDate' in data) || isValidOptionalDateStr(data.dueDate)) &&
         data.memo is string && data.memo.size() <= 300 &&
         data.createdAt is timestamp &&
         data.updatedAt is timestamp;
@@ -457,7 +468,7 @@ service cloud.firestore {
           (
             incoming().diff(existing()).affectedKeys().hasOnly(['balance', 'updatedAt']) ||
             incoming().diff(existing()).affectedKeys().hasOnly([
-              'creditor', 'debtType', 'balance', 'monthlyPayment', 'interestRate', 'customPriority', 'memo', 'updatedAt'
+              'creditor', 'debtType', 'repaymentPolicy', 'balance', 'monthlyPayment', 'interestRate', 'customPriority', 'dueDate', 'memo', 'updatedAt'
             ])
           ) &&
           hasUserProfile(userId);

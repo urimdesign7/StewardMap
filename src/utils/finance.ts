@@ -1,4 +1,4 @@
-import { DebtItem } from '../types/stewardship';
+import { DebtItem, RepaymentPolicy } from '../types/stewardship';
 
 export function formatKRW(amount: number): string {
   const rounded = Math.round(amount);
@@ -20,11 +20,54 @@ export function formatYM(ym: string): string {
   return `${y}년 ${Number(m)}월`;
 }
 
+export function monthsUntilDate(fromYM: string, dateStr?: string): number | null {
+  if (!dateStr || !/^\d{4}-\d{2}-\d{2}$/.test(dateStr)) return null;
+  const [fy, fm] = fromYM.split('-').map(Number);
+  const [ty, tm] = dateStr.split('-').map(Number);
+  if (!fy || !fm || !ty || !tm) return null;
+  return (ty - fy) * 12 + (tm - fm);
+}
+
+export function formatDurationKR(totalMonths: number): string {
+  const abs = Math.abs(totalMonths);
+  const years = Math.floor(abs / 12);
+  const months = abs % 12;
+  if (years > 0 && months > 0) return `${years}년 ${months}개월`;
+  if (years > 0) return `${years}년`;
+  return `${months}개월`;
+}
+
+export function getDebtPolicy(d: DebtItem): RepaymentPolicy {
+  if (d.repaymentPolicy === 'whenever') return 'whenever';
+  if (d.repaymentPolicy === 'interest_only') return 'interest_only';
+  return 'monthly';
+}
+
+export function getMonthlyDebtOutflow(d: DebtItem): number {
+  const policy = getDebtPolicy(d);
+  if (policy === 'whenever') return 0;
+  if (policy === 'interest_only') {
+    if (d.monthlyPayment > 0) return Math.round(d.monthlyPayment);
+    return Math.round(d.balance * (Math.max(0, d.interestRate) / 100 / 12));
+  }
+  return Math.max(0, d.monthlyPayment);
+}
+
 export interface DebtSnowballRow {
   debt: DebtItem;
   rank: number;
+  policy: RepaymentPolicy;
+  isAdHoc: boolean;
+  isInterestOnly: boolean;
+  monthlyOutflow: number;
+  isUnscheduled: boolean;
   monthsToPayoff: number;
   payoffYM: string;
+  dueDate: string;
+  monthsUntilDue: number | null;
+  isOverdue: boolean;
+  exceedsDueDate: boolean;
+  monthsAheadOfDue: number | null;
   totalInterest: number;
   effectiveFirstRolloverPayment: number;
 }
@@ -32,6 +75,14 @@ export interface DebtSnowballRow {
 export interface SnowballSimulationResult {
   rows: DebtSnowballRow[];
   totalBalance: number;
+  adHocCount: number;
+  adHocBalance: number;
+  interestOnlyCount: number;
+  interestOnlyBalance: number;
+  totalMonthlyInterestOnlyOutflow: number;
+  hasUnscheduledDebts: boolean;
+  nearestDueDate: string;
+  dueAlertCount: number;
   totalMonthlyBasePayment: number;
   totalMonthlyWithSnowball: number;
   totalMonthsSnowball: number;
@@ -65,15 +116,19 @@ function runPayoffLoop(
   startYM: string
 ) {
   const MAX_MONTHS = 360;
-  const states = ordered.map((d) => ({
-    id: d.id,
-    balance: d.balance,
-    monthlyMin: Math.max(0, d.monthlyPayment),
-    rateMonthly: Math.max(0, d.interestRate) / 100 / 12,
-    totalInterest: 0,
-    payoffMonth: 0,
-    paidOff: false,
-  }));
+  const states = ordered.map((d) => {
+    const policy = getDebtPolicy(d);
+    return {
+      id: d.id,
+      policy,
+      balance: d.balance,
+      monthlyOutflow: getMonthlyDebtOutflow(d),
+      rateMonthly: Math.max(0, d.interestRate) / 100 / 12,
+      totalInterest: 0,
+      payoffMonth: 0,
+      paidOff: false,
+    };
+  });
 
   const timeline: { monthIndex: number; ym: string; remainingBalance: number }[] = [
     {
@@ -85,26 +140,51 @@ function runPayoffLoop(
 
   let month = 0;
   while (month < MAX_MONTHS && states.some((s) => !s.paidOff)) {
+    // Only 'monthly' principal+interest debts reduce principal on their own;
+    // 'interest_only' and 'whenever' require extraMonthly or freed rollover cashflow.
+    const hasPrincipalPayer = states.some(
+      (s) => !s.paidOff && s.policy === 'monthly' && s.monthlyOutflow > 0
+    );
+    const freedMonthlySum = rolloverFreedPayments
+      ? states.reduce((sum, s) => sum + (s.paidOff ? s.monthlyOutflow : 0), 0)
+      : 0;
+
+    if (!hasPrincipalPayer && extraMonthly <= 0 && freedMonthlySum <= 0) {
+      break;
+    }
+
     month += 1;
     let availableExtra = extraMonthly;
 
-    // 1. Accrue monthly interest and pay minimum payments
+    // 1. Accrue monthly interest and apply regular payments
     for (const st of states) {
       if (st.paidOff) {
         if (rolloverFreedPayments) {
-          availableExtra += st.monthlyMin;
+          availableExtra += st.monthlyOutflow;
         }
         continue;
       }
+
       const interest = st.balance * st.rateMonthly;
       st.totalInterest += interest;
-      st.balance += interest;
 
-      const pay = Math.min(st.balance, st.monthlyMin);
+      if (st.policy === 'interest_only') {
+        // Monthly interest payment covers accrued interest; principal remains unchanged
+        // until extra snowball payment is applied in step 2.
+        if (st.balance <= 1) {
+          st.balance = 0;
+          st.paidOff = true;
+          st.payoffMonth = month;
+        }
+        continue;
+      }
+
+      st.balance += interest;
+      const pay = Math.min(st.balance, st.monthlyOutflow);
       st.balance -= pay;
 
-      if (st.monthlyMin > pay && rolloverFreedPayments) {
-        availableExtra += st.monthlyMin - pay;
+      if (st.monthlyOutflow > pay && rolloverFreedPayments) {
+        availableExtra += st.monthlyOutflow - pay;
       }
 
       if (st.balance <= 1) {
@@ -137,11 +217,12 @@ function runPayoffLoop(
 
   for (const st of states) {
     if (!st.paidOff) {
-      st.payoffMonth = MAX_MONTHS;
+      st.payoffMonth = -1;
     }
   }
 
-  return { states, totalMonths: month, timeline };
+  const allPaidOff = states.every((s) => s.paidOff);
+  return { states, totalMonths: month, timeline, allPaidOff };
 }
 
 export function calculateSnowballSchedule(
@@ -155,6 +236,14 @@ export function calculateSnowballSchedule(
     return {
       rows: [],
       totalBalance: 0,
+      adHocCount: 0,
+      adHocBalance: 0,
+      interestOnlyCount: 0,
+      interestOnlyBalance: 0,
+      totalMonthlyInterestOnlyOutflow: 0,
+      hasUnscheduledDebts: false,
+      nearestDueDate: '',
+      dueAlertCount: 0,
       totalMonthlyBasePayment: 0,
       totalMonthlyWithSnowball: 0,
       totalMonthsSnowball: 0,
@@ -169,25 +258,69 @@ export function calculateSnowballSchedule(
   }
 
   const snowballRun = runPayoffLoop(ordered, Math.max(0, extraMonthly), true, startYM);
-  const minimumOnlyRun = runPayoffLoop(ordered, 0, false, startYM);
+  // Compare minimum-only on scheduled principal+interest debts so unscheduled/interest-only debts don't skew baseline
+  const scheduledPrincipalOrdered = ordered.filter((d) => getDebtPolicy(d) === 'monthly');
+  const minimumOnlyRun =
+    scheduledPrincipalOrdered.length > 0
+      ? runPayoffLoop(scheduledPrincipalOrdered, 0, false, startYM)
+      : { states: [], totalMonths: 0, timeline: [], allPaidOff: false };
 
   let cumulativeFreed = Math.max(0, extraMonthly);
   const rows: DebtSnowballRow[] = ordered.map((debt, idx) => {
     const st = snowballRun.states[idx];
-    const effectivePayment = debt.monthlyPayment + cumulativeFreed;
-    cumulativeFreed += debt.monthlyPayment;
+    const policy = getDebtPolicy(debt);
+    const isAdHoc = policy === 'whenever';
+    const isInterestOnly = policy === 'interest_only';
+    const monthlyOutflow = getMonthlyDebtOutflow(debt);
+    const effectivePayment =
+      (isInterestOnly ? 0 : monthlyOutflow) + cumulativeFreed;
+    cumulativeFreed += monthlyOutflow;
+    const isUnscheduled = !st.paidOff || st.payoffMonth < 0;
+    const dueDate = debt.dueDate || '';
+    const monthsUntilDue = monthsUntilDate(startYM, dueDate);
+    const isOverdue = monthsUntilDue !== null && monthsUntilDue < 0;
+    const exceedsDueDate =
+      monthsUntilDue !== null && !isUnscheduled && st.payoffMonth > monthsUntilDue;
+    const monthsAheadOfDue =
+      monthsUntilDue !== null && !isUnscheduled ? monthsUntilDue - st.payoffMonth : null;
+
     return {
       debt,
       rank: idx + 1,
-      monthsToPayoff: st.payoffMonth,
-      payoffYM: addMonthsToYM(startYM, st.payoffMonth),
+      policy,
+      isAdHoc,
+      isInterestOnly,
+      monthlyOutflow,
+      isUnscheduled,
+      monthsToPayoff: isUnscheduled ? 0 : st.payoffMonth,
+      payoffYM: isUnscheduled ? '' : addMonthsToYM(startYM, st.payoffMonth),
+      dueDate,
+      monthsUntilDue,
+      isOverdue,
+      exceedsDueDate,
+      monthsAheadOfDue,
       totalInterest: Math.round(st.totalInterest),
       effectiveFirstRolloverPayment: effectivePayment,
     };
   });
 
+  const adHocRows = rows.filter((r) => r.isAdHoc);
+  const interestOnlyRows = rows.filter((r) => r.isInterestOnly);
+  const adHocCount = adHocRows.length;
+  const adHocBalance = adHocRows.reduce((acc, r) => acc + r.debt.balance, 0);
+  const interestOnlyCount = interestOnlyRows.length;
+  const interestOnlyBalance = interestOnlyRows.reduce((acc, r) => acc + r.debt.balance, 0);
+  const totalMonthlyInterestOnlyOutflow = interestOnlyRows.reduce(
+    (acc, r) => acc + r.monthlyOutflow,
+    0
+  );
+  const hasUnscheduledDebts = rows.some((r) => r.isUnscheduled);
+  const dueDates = rows.map((r) => r.dueDate).filter(Boolean).sort();
+  const nearestDueDate = dueDates[0] || '';
+  const dueAlertCount = rows.filter((r) => r.isOverdue || r.exceedsDueDate).length;
+
   const totalBalance = ordered.reduce((acc, d) => acc + d.balance, 0);
-  const totalMonthlyBasePayment = ordered.reduce((acc, d) => acc + d.monthlyPayment, 0);
+  const totalMonthlyBasePayment = rows.reduce((acc, r) => acc + r.monthlyOutflow, 0);
   const totalInterestSnowball = Math.round(
     snowballRun.states.reduce((acc, s) => acc + s.totalInterest, 0)
   );
@@ -195,18 +328,35 @@ export function calculateSnowballSchedule(
     minimumOnlyRun.states.reduce((acc, s) => acc + s.totalInterest, 0)
   );
 
+  const monthsSaved =
+    snowballRun.allPaidOff && minimumOnlyRun.allPaidOff
+      ? Math.max(0, minimumOnlyRun.totalMonths - snowballRun.totalMonths)
+      : 0;
+  const interestSaved =
+    minimumOnlyRun.states.length > 0
+      ? Math.max(0, totalInterestMinimumOnly - totalInterestSnowball)
+      : 0;
+
   return {
     rows,
     totalBalance,
+    adHocCount,
+    adHocBalance,
+    interestOnlyCount,
+    interestOnlyBalance,
+    totalMonthlyInterestOnlyOutflow,
+    hasUnscheduledDebts,
+    nearestDueDate,
+    dueAlertCount,
     totalMonthlyBasePayment,
     totalMonthlyWithSnowball: totalMonthlyBasePayment + Math.max(0, extraMonthly),
     totalMonthsSnowball: snowballRun.totalMonths,
     totalMonthsMinimumOnly: minimumOnlyRun.totalMonths,
-    monthsSaved: Math.max(0, minimumOnlyRun.totalMonths - snowballRun.totalMonths),
-    debtFreeYM: addMonthsToYM(startYM, snowballRun.totalMonths),
+    monthsSaved,
+    debtFreeYM: hasUnscheduledDebts ? '' : addMonthsToYM(startYM, snowballRun.totalMonths),
     totalInterestSnowball,
     totalInterestMinimumOnly,
-    interestSaved: Math.max(0, totalInterestMinimumOnly - totalInterestSnowball),
+    interestSaved,
     monthlyTimeline: snowballRun.timeline,
   };
 }

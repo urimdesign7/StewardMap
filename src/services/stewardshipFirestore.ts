@@ -24,6 +24,7 @@ import {
   MoneyMapDestination,
   OwnershipDeedState,
   PaymentMethod,
+  RepaymentPolicy,
   StewardshipAppState,
   StewardshipPledgeState,
   VerseMemo,
@@ -41,6 +42,7 @@ const VALID_SNOWBALL_MODES: ('snowball' | 'avalanche' | 'manual')[] = [
   'avalanche',
   'manual',
 ];
+const VALID_REPAYMENT_POLICIES: RepaymentPolicy[] = ['monthly', 'interest_only', 'whenever'];
 
 function sanitizeId(raw: string, fallbackPrefix: string): string {
   const cleaned = raw.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 128);
@@ -137,14 +139,24 @@ function buildAdjustmentCreatePayload(uid: string, adj: BudgetAdjustmentItem) {
 }
 
 function buildDebtCreatePayload(uid: string, d: DebtItem) {
+  const policy: RepaymentPolicy = VALID_REPAYMENT_POLICIES.includes(d.repaymentPolicy ?? 'monthly')
+    ? (d.repaymentPolicy ?? 'monthly')
+    : 'monthly';
   return {
     ownerId: uid,
     creditor: clampRequiredStr(d.creditor, 80, '채권자'),
     debtType: clampStr(d.debtType, 60),
+    repaymentPolicy: policy,
     balance: clampNum(d.balance, 0, 100000000000),
-    monthlyPayment: clampNum(d.monthlyPayment, 1, 10000000000),
+    monthlyPayment:
+      policy === 'whenever'
+        ? 0
+        : policy === 'interest_only'
+        ? clampNum(d.monthlyPayment, 0, 10000000000)
+        : clampNum(d.monthlyPayment, 1, 10000000000),
     interestRate: clampNum(d.interestRate, 0, 100),
     customPriority: clampNum(d.customPriority, 1, 1000),
+    dueDate: sanitizeOptionalDate(d.dueDate),
     memo: clampStr(d.memo, 300),
     createdAt: serverTimestamp(),
     updatedAt: serverTimestamp(),
@@ -549,10 +561,17 @@ export function subscribeUserLedger(
               id: docSnap.id,
               creditor: String(d.creditor ?? ''),
               debtType: String(d.debtType ?? ''),
+              repaymentPolicy:
+                d.repaymentPolicy === 'whenever'
+                  ? 'whenever'
+                  : d.repaymentPolicy === 'interest_only'
+                  ? 'interest_only'
+                  : 'monthly',
               balance: Number(d.balance ?? 0),
               monthlyPayment: Number(d.monthlyPayment ?? 0),
               interestRate: Number(d.interestRate ?? 0),
               customPriority: Number(d.customPriority ?? 1),
+              dueDate: d.dueDate ? sanitizeOptionalDate(String(d.dueDate)) : undefined,
               memo: d.memo ? String(d.memo) : undefined,
             };
           }),
@@ -889,14 +908,26 @@ export async function cloudAddDebt(uid: string, debt: Omit<DebtItem, 'id'>) {
 
 export async function cloudUpdateDebt(uid: string, debt: DebtItem) {
   const path = `users/${uid}/debts/${debt.id}`;
+  const policy: RepaymentPolicy = VALID_REPAYMENT_POLICIES.includes(
+    debt.repaymentPolicy ?? 'monthly'
+  )
+    ? (debt.repaymentPolicy ?? 'monthly')
+    : 'monthly';
   try {
     await updateDoc(doc(db, 'users', uid, 'debts', debt.id), {
       creditor: clampRequiredStr(debt.creditor, 80, '채권자'),
       debtType: clampStr(debt.debtType, 60),
+      repaymentPolicy: policy,
       balance: clampNum(debt.balance, 0, 100000000000),
-      monthlyPayment: clampNum(debt.monthlyPayment, 1, 10000000000),
+      monthlyPayment:
+        policy === 'whenever'
+          ? 0
+          : policy === 'interest_only'
+          ? clampNum(debt.monthlyPayment, 0, 10000000000)
+          : clampNum(debt.monthlyPayment, 1, 10000000000),
       interestRate: clampNum(debt.interestRate, 0, 100),
       customPriority: clampNum(debt.customPriority, 1, 1000),
+      dueDate: sanitizeOptionalDate(debt.dueDate),
       memo: clampStr(debt.memo, 300),
       updatedAt: serverTimestamp(),
     });
@@ -918,11 +949,36 @@ export async function cloudRecordDebtPayment(
   uid: string,
   debt: DebtItem,
   payAmount: number,
-  selectedMonth: string
+  selectedMonth: string,
+  options?: { interestOnly?: boolean }
 ) {
+  const now = new Date();
+  const currentYM = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
+  const todayInMonth =
+    selectedMonth === currentYM
+      ? `${currentYM}-${String(now.getDate()).padStart(2, '0')}`
+      : `${selectedMonth}-24`;
+
+  if (options?.interestOnly) {
+    const interestPaid = clampNum(payAmount, 1, 10000000000);
+    await cloudAddEntry(uid, {
+      date: sanitizeDate(todayInMonth),
+      group: 'debt',
+      accountId: 'debt-minimum',
+      description: `${debt.creditor} 월 이자 납부`,
+      amount: interestPaid,
+      paymentMethod: '자동이체',
+      memo: `원금 ${debt.balance.toLocaleString('ko-KR')}원 유지 · 이자만 납부`,
+    });
+    return;
+  }
+
   const newBalance = Math.max(0, debt.balance - payAmount);
   const actualPaid = Math.min(debt.balance, payAmount);
   const path = `users/${uid}/debts/${debt.id}`;
+  const isAdHoc = debt.repaymentPolicy === 'whenever';
+  const isInterestOnlyDebt = debt.repaymentPolicy === 'interest_only';
+
   try {
     await updateDoc(doc(db, 'users', uid, 'debts', debt.id), {
       balance: clampNum(newBalance, 0, 100000000000),
@@ -930,13 +986,20 @@ export async function cloudRecordDebtPayment(
     });
     if (actualPaid > 0) {
       await cloudAddEntry(uid, {
-        date: sanitizeDate(`${selectedMonth}-24`),
+        date: sanitizeDate(todayInMonth),
         group: 'debt',
         accountId: 'debt-snowball',
-        description: `${debt.creditor} 부채 상환 반영`,
+        description: isAdHoc
+          ? `${debt.creditor} 수시 상환 반영`
+          : isInterestOnlyDebt
+          ? `${debt.creditor} 원금 상환 반영`
+          : `${debt.creditor} 부채 상환 반영`,
         amount: actualPaid,
         paymentMethod: '계좌이체',
-        memo: `잔액 ${newBalance.toLocaleString('ko-KR')}원 남음`,
+        memo:
+          newBalance === 0
+            ? '전액 완납'
+            : `잔액 ${newBalance.toLocaleString('ko-KR')}원 남음`,
       });
     }
   } catch (error) {

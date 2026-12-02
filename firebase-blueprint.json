@@ -297,6 +297,11 @@
           "type": "string",
           "maxLength": 60
         },
+        "repaymentPolicy": {
+          "type": "string",
+          "enum": ["monthly", "interest_only", "whenever"],
+          "description": "Repayment schedule policy: monthly principal+interest, monthly interest-only, or ad-hoc whenever money is available"
+        },
         "balance": {
           "type": "number"
         },
@@ -312,6 +317,11 @@
         "memo": {
           "type": "string",
           "maxLength": 300
+        },
+        "dueDate": {
+          "type": "string",
+          "maxLength": 10,
+          "description": "Optional contractual repayment due date / loan maturity date (YYYY-MM-DD or empty string)"
         },
         "createdAt": {
           "type": "string",

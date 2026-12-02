@@ -51,14 +51,18 @@ export interface BudgetAdjustmentItem {
   applied: boolean;
 }
 
+export type RepaymentPolicy = 'monthly' | 'interest_only' | 'whenever';
+
 export interface DebtItem {
   id: string;
   creditor: string; // 채권자
-  debtType: string; // 대출 종류
+  debtType: string; // 대출/부채 종류
+  repaymentPolicy?: RepaymentPolicy; // 상환 정책: 매월 원리금 | 매월 이자만 | 수시 상환
   balance: number; // 대출잔액
-  monthlyPayment: number; // 월상환액
+  monthlyPayment: number; // 월상환액 (이자만 납부 시 월 납부 이자, 수시 상환 시 0)
   interestRate: number; // 연 이자율 (%)
   customPriority: number; // 사용자 지정 순위
+  dueDate?: string; // 약정 상환 기한 / 만기일 (YYYY-MM-DD)
   memo?: string;
 }
 

@@ -171,9 +171,26 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             {formatKRW(snowball.totalBalance)}
           </p>
           <p className="mt-1.5 text-xs text-slate-600 font-mono-num">
-            {snowball.rows.length > 0
-              ? `눈덩이 완납 예정: ${formatYM(snowball.debtFreeYM)}`
-              : '부채 없음 · 재정 자유 상태'}
+            {snowball.rows.length === 0
+              ? '부채 없음 · 재정 자유 상태'
+              : snowball.dueAlertCount > 0
+              ? `상환 기한 주의 ${snowball.dueAlertCount}건 · 최단 기한 ${snowball.nearestDueDate.replace(
+                  /-/g,
+                  '.'
+                )}`
+              : snowball.hasUnscheduledDebts
+              ? [
+                  snowball.interestOnlyCount > 0
+                    ? `이자만 납부 ${snowball.interestOnlyCount}건`
+                    : null,
+                  snowball.adHocCount > 0 ? `수시 상환 ${snowball.adHocCount}건` : null,
+                  snowball.nearestDueDate
+                    ? `기한 ${snowball.nearestDueDate.replace(/-/g, '.')}`
+                    : null,
+                ]
+                  .filter(Boolean)
+                  .join(' · ') || '거치 · 수시 상환 병행'
+              : `눈덩이 완납 예정: ${formatYM(snowball.debtFreeYM)}`}
           </p>
         </div>
       </div>

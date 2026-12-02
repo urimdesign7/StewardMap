@@ -437,13 +437,21 @@ export default function App() {
     runCloud(() => cloudDeleteDebt(uid, id));
   };
 
-  const handleRecordDebtPayment = (id: string, payAmount: number) => {
+  const handleRecordDebtPayment = (
+    id: string,
+    payAmount: number,
+    options?: { interestOnly?: boolean }
+  ) => {
     const curr = stateRef.current;
     const debt = curr.debts.find((d) => d.id === id);
     if (!debt) return;
 
-    runCloud(() => cloudRecordDebtPayment(uid, debt, payAmount, curr.selectedMonth));
-    showToast('상환액이 대출잔액과 가계부에 반영되었습니다.');
+    runCloud(() => cloudRecordDebtPayment(uid, debt, payAmount, curr.selectedMonth, options));
+    showToast(
+      options?.interestOnly
+        ? '월 이자 납부 내역이 가계부에 기록되었습니다. (대출 원금 유지)'
+        : '상환액이 대출잔액과 가계부에 반영되었습니다.'
+    );
   };
 
   const handleChangeSnowballExtra = (amount: number) => {

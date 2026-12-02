@@ -1,18 +1,24 @@
 import React, { useMemo, useState } from 'react';
 import {
+  CalendarClock,
+  Coins,
   Download,
   Edit3,
+  Percent,
   Plus,
   Snowflake,
   Trash2,
   X,
 } from 'lucide-react';
-import { DebtItem, StewardshipAppState } from '../types/stewardship';
+import { DebtItem, RepaymentPolicy, StewardshipAppState } from '../types/stewardship';
 import {
   calculateSnowballSchedule,
   downloadCSV,
+  formatDurationKR,
   formatKRW,
   formatYM,
+  getDebtPolicy,
+  getMonthlyDebtOutflow,
 } from '../utils/finance';
 
 interface DebtSnowballViewProps {
@@ -20,10 +26,25 @@ interface DebtSnowballViewProps {
   onAddDebt: (debt: Omit<DebtItem, 'id'>) => void;
   onUpdateDebt: (debt: DebtItem) => void;
   onDeleteDebt: (id: string) => void;
-  onRecordPayment: (id: string, payAmount: number) => void;
+  onRecordPayment: (
+    id: string,
+    payAmount: number,
+    options?: { interestOnly?: boolean }
+  ) => void;
   onChangeSnowballExtra: (amount: number) => void;
   onChangeSnowballMode: (mode: 'snowball' | 'avalanche' | 'manual') => void;
 }
+
+const DEBT_TYPE_PRESETS: { label: string; policy: RepaymentPolicy; defaultRate: string }[] = [
+  { label: '아파트 담보대출', policy: 'monthly', defaultRate: '4.2' },
+  { label: '신용대출 (원리금)', policy: 'monthly', defaultRate: '5.5' },
+  { label: '만기일시/거치대출', policy: 'interest_only', defaultRate: '4.8' },
+  { label: '마이너스 통장', policy: 'interest_only', defaultRate: '5.2' },
+  { label: '지인 차용', policy: 'whenever', defaultRate: '0' },
+  { label: '가족 차용', policy: 'whenever', defaultRate: '0' },
+  { label: '카드 할부', policy: 'monthly', defaultRate: '14.5' },
+  { label: '학자금 대출', policy: 'monthly', defaultRate: '1.7' },
+];
 
 export const DebtSnowballView: React.FC<DebtSnowballViewProps> = ({
   state,
@@ -37,12 +58,22 @@ export const DebtSnowballView: React.FC<DebtSnowballViewProps> = ({
   const [showForm, setShowForm] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [creditor, setCreditor] = useState('');
-  const [debtType, setDebtType] = useState('신용대출');
+  const [debtType, setDebtType] = useState('신용대출 (원리금)');
+  const [repaymentPolicy, setRepaymentPolicy] = useState<RepaymentPolicy>('monthly');
   const [balanceStr, setBalanceStr] = useState('');
   const [monthlyStr, setMonthlyStr] = useState('');
-  const [rateStr, setRateStr] = useState('');
+  const [rateStr, setRateStr] = useState('0');
   const [priorityStr, setPriorityStr] = useState('1');
+  const [dueDate, setDueDate] = useState('');
   const [memo, setMemo] = useState('');
+
+  // Custom / Interest-only / Ad-hoc payment modal state
+  const [paymentModal, setPaymentModal] = useState<{
+    debt: DebtItem;
+    suggestedAmount: number;
+  } | null>(null);
+  const [paymentMode, setPaymentMode] = useState<'principal' | 'interest_only'>('principal');
+  const [paymentAmountStr, setPaymentAmountStr] = useState('');
 
   const sim = useMemo(
     () =>
@@ -55,63 +86,172 @@ export const DebtSnowballView: React.FC<DebtSnowballViewProps> = ({
     [state.debts, state.snowballExtraMonthly, state.selectedMonth, state.snowballMode]
   );
 
+  const estimatedMonthlyInterest = useMemo(() => {
+    const bal = Number(balanceStr.replace(/,/g, '')) || 0;
+    const rate = Number(rateStr) || 0;
+    if (bal <= 0 || rate <= 0) return 0;
+    return Math.round(bal * (rate / 100 / 12));
+  }, [balanceStr, rateStr]);
+
   const resetForm = () => {
     setEditingId(null);
     setCreditor('');
-    setDebtType('신용대출');
+    setDebtType('신용대출 (원리금)');
+    setRepaymentPolicy('monthly');
     setBalanceStr('');
     setMonthlyStr('');
-    setRateStr('');
+    setRateStr('0');
     setPriorityStr(String(state.debts.length + 1));
+    setDueDate('');
     setMemo('');
+  };
+
+  const handleSelectPreset = (preset: {
+    label: string;
+    policy: RepaymentPolicy;
+    defaultRate: string;
+  }) => {
+    setDebtType(preset.label);
+    setRepaymentPolicy(preset.policy);
+    if (preset.policy === 'whenever') {
+      setMonthlyStr('0');
+      setRateStr('0');
+    } else {
+      const nextRate = !rateStr || rateStr === '0' ? preset.defaultRate : rateStr;
+      if (!rateStr || rateStr === '0') {
+        setRateStr(preset.defaultRate);
+      }
+      if (preset.policy === 'interest_only') {
+        const bal = Number(balanceStr.replace(/,/g, '')) || 0;
+        const est = Math.round(bal * ((Number(nextRate) || 0) / 100 / 12));
+        if (est > 0 && (!monthlyStr || monthlyStr === '0')) {
+          setMonthlyStr(String(est));
+        }
+      } else if (monthlyStr === '0') {
+        setMonthlyStr('');
+      }
+    }
+  };
+
+  const handlePolicyChange = (policy: RepaymentPolicy) => {
+    setRepaymentPolicy(policy);
+    if (policy === 'whenever') {
+      setMonthlyStr('0');
+      if (!rateStr) setRateStr('0');
+    } else if (policy === 'interest_only') {
+      if ((!monthlyStr || monthlyStr === '0') && estimatedMonthlyInterest > 0) {
+        setMonthlyStr(String(estimatedMonthlyInterest));
+      } else if (monthlyStr === '0') {
+        setMonthlyStr('');
+      }
+    } else if (monthlyStr === '0') {
+      setMonthlyStr('');
+    }
   };
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     const balance = Number(balanceStr.replace(/,/g, ''));
-    const monthlyPayment = Number(monthlyStr.replace(/,/g, ''));
-    const interestRate = Number(rateStr);
+    const rawMonthly = Number(monthlyStr.replace(/,/g, '') || '0');
+    const monthlyPayment =
+      repaymentPolicy === 'whenever'
+        ? 0
+        : repaymentPolicy === 'interest_only' && rawMonthly <= 0
+        ? estimatedMonthlyInterest
+        : rawMonthly;
+    const interestRate = Number(rateStr || '0');
     const customPriority = Number(priorityStr) || 1;
-    if (!creditor.trim() || balance < 0 || monthlyPayment <= 0 || Number.isNaN(interestRate)) {
+    if (
+      !creditor.trim() ||
+      Number.isNaN(balance) ||
+      balance < 0 ||
+      (repaymentPolicy === 'monthly' && (Number.isNaN(monthlyPayment) || monthlyPayment <= 0)) ||
+      (repaymentPolicy === 'interest_only' && (Number.isNaN(monthlyPayment) || monthlyPayment < 0)) ||
+      Number.isNaN(interestRate)
+    ) {
       return;
     }
 
+    const defaultTypeLabel =
+      repaymentPolicy === 'whenever'
+        ? '지인 차용'
+        : repaymentPolicy === 'interest_only'
+        ? '만기일시/거치대출'
+        : '일반대출';
+
+    const payload: Omit<DebtItem, 'id'> = {
+      creditor: creditor.trim(),
+      debtType: debtType.trim() || defaultTypeLabel,
+      repaymentPolicy,
+      balance,
+      monthlyPayment,
+      interestRate,
+      customPriority,
+      dueDate: dueDate || undefined,
+      memo: memo.trim() || undefined,
+    };
+
     if (editingId) {
-      onUpdateDebt({
-        id: editingId,
-        creditor: creditor.trim(),
-        debtType: debtType.trim() || '일반대출',
-        balance,
-        monthlyPayment,
-        interestRate,
-        customPriority,
-        memo: memo.trim() || undefined,
-      });
+      onUpdateDebt({ id: editingId, ...payload });
     } else {
-      onAddDebt({
-        creditor: creditor.trim(),
-        debtType: debtType.trim() || '일반대출',
-        balance,
-        monthlyPayment,
-        interestRate,
-        customPriority,
-        memo: memo.trim() || undefined,
-      });
+      onAddDebt(payload);
     }
     resetForm();
     setShowForm(false);
   };
 
   const startEdit = (d: DebtItem) => {
+    const policy = getDebtPolicy(d);
     setEditingId(d.id);
     setCreditor(d.creditor);
     setDebtType(d.debtType);
+    setRepaymentPolicy(policy);
     setBalanceStr(String(d.balance));
-    setMonthlyStr(String(d.monthlyPayment));
+    setMonthlyStr(String(policy === 'whenever' ? 0 : d.monthlyPayment));
     setRateStr(String(d.interestRate));
     setPriorityStr(String(d.customPriority));
+    setDueDate(d.dueDate || '');
     setMemo(d.memo || '');
     setShowForm(true);
+  };
+
+  const openPaymentModal = (debt: DebtItem, suggestedAmount: number) => {
+    const policy = getDebtPolicy(debt);
+    setPaymentModal({ debt, suggestedAmount });
+    if (policy === 'interest_only') {
+      const interestAmt = getMonthlyDebtOutflow(debt);
+      setPaymentMode('interest_only');
+      setPaymentAmountStr(interestAmt > 0 ? String(interestAmt) : '');
+    } else if (policy === 'whenever') {
+      setPaymentMode('principal');
+      setPaymentAmountStr('');
+    } else {
+      setPaymentMode('principal');
+      setPaymentAmountStr(String(Math.min(debt.balance, Math.max(0, suggestedAmount))));
+    }
+  };
+
+  const handleSwitchModalMode = (mode: 'principal' | 'interest_only') => {
+    if (!paymentModal) return;
+    setPaymentMode(mode);
+    if (mode === 'interest_only') {
+      const interestAmt = getMonthlyDebtOutflow(paymentModal.debt);
+      setPaymentAmountStr(interestAmt > 0 ? String(interestAmt) : '');
+    } else {
+      setPaymentAmountStr('');
+    }
+  };
+
+  const handleConfirmPayment = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!paymentModal) return;
+    const payAmount = Number(paymentAmountStr.replace(/,/g, ''));
+    if (!Number.isFinite(payAmount) || payAmount <= 0) return;
+    onRecordPayment(paymentModal.debt.id, payAmount, {
+      interestOnly: paymentMode === 'interest_only',
+    });
+    setPaymentModal(null);
+    setPaymentAmountStr('');
   };
 
   const handleExportCSV = () => {
@@ -119,20 +259,32 @@ export const DebtSnowballView: React.FC<DebtSnowballViewProps> = ({
       '스노우볼우선순위',
       '채권자',
       '부채종류',
+      '상환정책',
       '대출잔액',
-      '월상환액',
+      '월납부액(원리금/이자)',
       '이자율(%)',
       '부채완납예정일',
+      '상환기한(만기일)',
       '예상총이자',
     ];
     const rows = sim.rows.map((r) => [
       r.rank,
       r.debt.creditor,
       r.debt.debtType,
+      r.isAdHoc
+        ? '돈 생길 때마다 상환'
+        : r.isInterestOnly
+        ? '매월 이자만 납부'
+        : '매월 원리금 상환',
       r.debt.balance,
-      r.debt.monthlyPayment,
+      r.monthlyOutflow,
       r.debt.interestRate,
-      r.payoffYM,
+      r.isUnscheduled
+        ? r.isInterestOnly
+          ? '거치/원금유지'
+          : '수시 상환'
+        : r.payoffYM,
+      r.dueDate || '-',
       r.totalInterest,
     ]);
     downloadCSV(`개인부채목록_눈덩이전략_${state.selectedMonth}.csv`, headers, rows);
@@ -153,6 +305,15 @@ export const DebtSnowballView: React.FC<DebtSnowballViewProps> = ({
     return sampled;
   }, [sim.monthlyTimeline]);
 
+  const monthlyPrincipalCount = sim.rows.filter((r) => r.policy === 'monthly').length;
+  const countBreakdown = [
+    monthlyPrincipalCount > 0 ? `원리금 ${monthlyPrincipalCount}건` : null,
+    sim.interestOnlyCount > 0 ? `이자만 ${sim.interestOnlyCount}건` : null,
+    sim.adHocCount > 0 ? `수시 ${sim.adHocCount}건` : null,
+  ].filter(Boolean);
+  const principalMonthlyBase =
+    sim.totalMonthlyBasePayment - sim.totalMonthlyInterestOnlyOutflow;
+
   return (
     <div className="space-y-6">
       {/* Header */}
@@ -163,7 +324,7 @@ export const DebtSnowballView: React.FC<DebtSnowballViewProps> = ({
             개인 부채목록 및 눈덩이 전략
           </h2>
           <p className="text-sm text-slate-600 mt-1">
-            잠언 22:7(“빚진 자는 채주의 종이 되느니라”)을 기억하며, 작은 부채부터 완납해 상환액을 눈덩이처럼 굴립니다.
+            잠언 22:7(“빚진 자는 채주의 종이 되느니라”)을 기억하며, 원리금 상환 · 월 이자만 납부(거치) · 지인 수시 상환 부채를 한눈에 관리합니다.
           </p>
         </div>
 
@@ -193,35 +354,73 @@ export const DebtSnowballView: React.FC<DebtSnowballViewProps> = ({
       {/* 4 KPI Summary Cards */}
       <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
         <div className="bg-white border border-slate-200 rounded-xl p-4">
-          <p className="text-xs text-slate-500">남은 총 대출잔액</p>
+          <p className="text-xs text-slate-500">남은 총 부채잔액</p>
           <p className="mt-1.5 text-xl font-bold text-slate-900 font-mono-num">
             {formatKRW(sim.totalBalance)}
           </p>
           <p className="mt-1 text-xs text-slate-500 font-mono-num">
-            등록 부채 {sim.rows.length}건
+            {countBreakdown.length > 0
+              ? countBreakdown.join(' · ')
+              : `등록 부채 ${sim.rows.length}건`}
           </p>
         </div>
 
         <div className="bg-white border border-slate-200 rounded-xl p-4">
-          <p className="text-xs text-slate-500">월 총 상환 투입액</p>
+          <p className="text-xs text-slate-500">월 정기 상환 투입액</p>
           <p className="mt-1.5 text-xl font-bold text-slate-900 font-mono-num">
             {formatKRW(sim.totalMonthlyWithSnowball)}
           </p>
           <p className="mt-1 text-xs text-slate-500 font-mono-num">
-            기본 {formatKRW(sim.totalMonthlyBasePayment)} + 추가{' '}
-            {formatKRW(state.snowballExtraMonthly)}
+            {sim.totalMonthlyInterestOnlyOutflow > 0
+              ? `원리금 ${formatKRW(principalMonthlyBase)} · 이자만 ${formatKRW(
+                  sim.totalMonthlyInterestOnlyOutflow
+                )} + 추가 ${formatKRW(state.snowballExtraMonthly)}`
+              : `정기 ${formatKRW(sim.totalMonthlyBasePayment)} + 추가 ${formatKRW(
+                  state.snowballExtraMonthly
+                )}`}
           </p>
         </div>
 
         <div className="bg-white border border-slate-200 rounded-xl p-4">
-          <p className="text-xs text-slate-500">예상 전체 부채완납예정일</p>
+          <p className="text-xs text-slate-500">예상 완납 · 상환 기한</p>
           <p className="mt-1.5 text-xl font-bold text-emerald-800 font-mono-num">
-            {sim.rows.length > 0 ? formatYM(sim.debtFreeYM) : '부채 없음'}
+            {sim.rows.length === 0
+              ? '부채 없음'
+              : sim.hasUnscheduledDebts
+              ? sim.interestOnlyCount > 0 && sim.adHocCount === 0
+                ? sim.interestOnlyCount === sim.rows.length
+                  ? '이자만 납부 중'
+                  : '거치 · 이자만 병행'
+                : sim.adHocCount === sim.rows.length
+                ? '수시 상환 진행'
+                : '거치 · 수시 병행'
+              : formatYM(sim.debtFreeYM)}
           </p>
-          <p className="mt-1 text-xs text-slate-600 font-mono-num">
-            {sim.rows.length > 0
-              ? `총 ${sim.totalMonthsSnowball}개월 소요 (${sim.monthsSaved}개월 단축)`
-              : '모든 부채 완납'}
+          <p
+            className={`mt-1 text-xs font-mono-num ${
+              sim.dueAlertCount > 0 ? 'text-red-700 font-semibold' : 'text-slate-600'
+            }`}
+          >
+            {sim.rows.length === 0
+              ? '모든 부채 완납'
+              : sim.dueAlertCount > 0
+              ? `상환 기한 주의 ${sim.dueAlertCount}건 · 최단 기한 ${sim.nearestDueDate.replace(
+                  /-/g,
+                  '.'
+                )}`
+              : sim.hasUnscheduledDebts
+              ? [
+                  sim.interestOnlyCount > 0
+                    ? `거치 원금 ${formatKRW(sim.interestOnlyBalance)}`
+                    : null,
+                  sim.adHocCount > 0 ? `수시 잔액 ${formatKRW(sim.adHocBalance)}` : null,
+                  sim.nearestDueDate
+                    ? `최단 기한 ${sim.nearestDueDate.replace(/-/g, '.')}`
+                    : null,
+                ]
+                  .filter(Boolean)
+                  .join(' · ')
+              : `총 ${sim.totalMonthsSnowball}개월 소요 (${sim.monthsSaved}개월 단축)`}
           </p>
         </div>
 
@@ -313,11 +512,87 @@ export const DebtSnowballView: React.FC<DebtSnowballViewProps> = ({
       {showForm && (
         <form
           onSubmit={handleSubmit}
-          className="bg-white border border-emerald-300 rounded-xl p-5 space-y-4"
+          className="bg-white border border-emerald-300 rounded-xl p-5 space-y-5"
         >
-          <h3 className="text-sm font-semibold text-slate-900">
-            {editingId ? '부채 정보 수정' : '새 개인 부채 등록'}
-          </h3>
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+            <h3 className="text-sm font-semibold text-slate-900">
+              {editingId ? '부채 정보 수정' : '새 개인 부채 등록'}
+            </h3>
+            <span className="text-xs text-slate-500">
+              원리금 균등 · 매월 이자만 납부(국민은행 마이너스통장/거치) · 지인 수시 상환 중 선택하세요.
+            </span>
+          </div>
+
+          {/* Debt Type Quick Presets + 3-Way Repayment Policy Selector */}
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 bg-slate-50 border border-slate-200 rounded-lg p-4">
+            <div className="lg:col-span-6 space-y-2">
+              <label className="block text-xs font-semibold text-slate-700">
+                부채 종류 빠른 선택 (직접 입력 가능)
+              </label>
+              <div className="flex flex-wrap gap-1.5">
+                {DEBT_TYPE_PRESETS.map((preset) => {
+                  const selected = debtType === preset.label;
+                  return (
+                    <button
+                      key={preset.label}
+                      type="button"
+                      onClick={() => handleSelectPreset(preset)}
+                      className={`px-2.5 py-1.5 text-xs font-medium rounded-md border transition-colors cursor-pointer ${
+                        selected
+                          ? 'bg-slate-900 text-white border-slate-900'
+                          : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-100'
+                      }`}
+                    >
+                      {preset.label}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            <div className="lg:col-span-6 space-y-2">
+              <label className="block text-xs font-semibold text-slate-700">상환 정책</label>
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                <button
+                  type="button"
+                  onClick={() => handlePolicyChange('monthly')}
+                  className={`flex items-center justify-center gap-1.5 px-2.5 py-2 text-xs font-medium rounded-lg border transition-colors whitespace-nowrap cursor-pointer ${
+                    repaymentPolicy === 'monthly'
+                      ? 'bg-emerald-700 text-white border-emerald-700'
+                      : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-100'
+                  }`}
+                >
+                  <CalendarClock className="w-3.5 h-3.5 shrink-0" />
+                  <span>매월 원리금 상환</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handlePolicyChange('interest_only')}
+                  className={`flex items-center justify-center gap-1.5 px-2.5 py-2 text-xs font-medium rounded-lg border transition-colors whitespace-nowrap cursor-pointer ${
+                    repaymentPolicy === 'interest_only'
+                      ? 'bg-sky-700 text-white border-sky-700'
+                      : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-100'
+                  }`}
+                >
+                  <Percent className="w-3.5 h-3.5 shrink-0" />
+                  <span>매월 이자만 납부</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handlePolicyChange('whenever')}
+                  className={`flex items-center justify-center gap-1.5 px-2.5 py-2 text-xs font-medium rounded-lg border transition-colors whitespace-nowrap cursor-pointer ${
+                    repaymentPolicy === 'whenever'
+                      ? 'bg-amber-700 text-white border-amber-700'
+                      : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-100'
+                  }`}
+                >
+                  <Coins className="w-3.5 h-3.5 shrink-0" />
+                  <span>돈 생길 때마다</span>
+                </button>
+              </div>
+            </div>
+          </div>
+
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-3">
             <div>
               <label className="block text-xs font-medium text-slate-600 mb-1">채권자</label>
@@ -326,7 +601,11 @@ export const DebtSnowballView: React.FC<DebtSnowballViewProps> = ({
                 required
                 value={creditor}
                 onChange={(e) => setCreditor(e.target.value)}
-                placeholder="예: 국민은행, 신한카드"
+                placeholder={
+                  repaymentPolicy === 'whenever'
+                    ? '예: 홍길동 형제, 직장 동료'
+                    : '예: 국민은행, 신한카드'
+                }
                 className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg"
               />
             </div>
@@ -336,33 +615,69 @@ export const DebtSnowballView: React.FC<DebtSnowballViewProps> = ({
                 type="text"
                 value={debtType}
                 onChange={(e) => setDebtType(e.target.value)}
-                placeholder="예: 신용대출, 학자금"
+                placeholder="예: 만기일시대출, 신용대출"
                 className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg"
               />
             </div>
             <div>
-              <label className="block text-xs font-medium text-slate-600 mb-1">대출잔액 (원)</label>
+              <label className="block text-xs font-medium text-slate-600 mb-1">
+                남은 부채잔액 (원)
+              </label>
               <input
                 type="number"
                 required
                 min={0}
                 value={balanceStr}
                 onChange={(e) => setBalanceStr(e.target.value)}
-                placeholder="5000000"
+                placeholder="10000000"
                 className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg font-mono-num"
               />
             </div>
             <div>
-              <label className="block text-xs font-medium text-slate-600 mb-1">월상환액 (원)</label>
-              <input
-                type="number"
-                required
-                min={1000}
-                value={monthlyStr}
-                onChange={(e) => setMonthlyStr(e.target.value)}
-                placeholder="250000"
-                className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg font-mono-num"
-              />
+              <div className="flex items-center justify-between mb-1">
+                <label className="block text-xs font-medium text-slate-600">
+                  {repaymentPolicy === 'interest_only' ? '월 납부 이자 (원)' : '월상환액 (원)'}
+                </label>
+                {repaymentPolicy === 'interest_only' && estimatedMonthlyInterest > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => setMonthlyStr(String(estimatedMonthlyInterest))}
+                    className="text-[11px] font-semibold text-sky-700 hover:underline cursor-pointer"
+                  >
+                    자동 계산
+                  </button>
+                )}
+              </div>
+              {repaymentPolicy === 'whenever' ? (
+                <div className="w-full px-3 py-2 text-xs bg-amber-50 border border-amber-200 text-amber-800 rounded-lg leading-5">
+                  고정액 없음 (수시 상환)
+                </div>
+              ) : (
+                <>
+                  <input
+                    type="number"
+                    required={repaymentPolicy === 'monthly'}
+                    min={repaymentPolicy === 'interest_only' ? 0 : 1000}
+                    value={monthlyStr}
+                    onChange={(e) => setMonthlyStr(e.target.value)}
+                    placeholder={
+                      repaymentPolicy === 'interest_only'
+                        ? estimatedMonthlyInterest > 0
+                          ? String(estimatedMonthlyInterest)
+                          : '40000'
+                        : '250000'
+                    }
+                    className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg font-mono-num"
+                  />
+                  {repaymentPolicy === 'interest_only' && (
+                    <p className="text-[11px] text-sky-700 mt-1 font-mono-num">
+                      {estimatedMonthlyInterest > 0
+                        ? `예상 월 이자 ${formatKRW(estimatedMonthlyInterest)} · 원금 유지`
+                        : '이자만 납부 시 원금은 줄어들지 않습니다'}
+                    </p>
+                  )}
+                </>
+              )}
             </div>
             <div>
               <label className="block text-xs font-medium text-slate-600 mb-1">연 이자율 (%)</label>
@@ -374,7 +689,7 @@ export const DebtSnowballView: React.FC<DebtSnowballViewProps> = ({
                 step={0.1}
                 value={rateStr}
                 onChange={(e) => setRateStr(e.target.value)}
-                placeholder="5.5"
+                placeholder="0"
                 className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg font-mono-num"
               />
             </div>
@@ -389,14 +704,47 @@ export const DebtSnowballView: React.FC<DebtSnowballViewProps> = ({
               />
             </div>
           </div>
+
           <div className="flex flex-col sm:flex-row gap-3 items-end">
+            <div className="sm:w-52 w-full">
+              <div className="flex items-center justify-between mb-1">
+                <label
+                  htmlFor="debt-due-date"
+                  className="block text-xs font-medium text-slate-600"
+                >
+                  갚는 기한 / 만기일 (선택)
+                </label>
+                {dueDate && (
+                  <button
+                    type="button"
+                    onClick={() => setDueDate('')}
+                    className="text-[11px] text-slate-400 hover:text-slate-700 cursor-pointer"
+                  >
+                    초기화
+                  </button>
+                )}
+              </div>
+              <input
+                id="debt-due-date"
+                type="date"
+                value={dueDate}
+                onChange={(e) => setDueDate(e.target.value)}
+                className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg font-mono-num"
+              />
+            </div>
             <div className="flex-1 w-full">
               <label className="block text-xs font-medium text-slate-600 mb-1">메모 (선택)</label>
               <input
                 type="text"
                 value={memo}
                 onChange={(e) => setMemo(e.target.value)}
-                placeholder="중도상환수수료 여부 또는 상환 각오"
+                placeholder={
+                  repaymentPolicy === 'whenever'
+                    ? '예: 보너스나 여유자금 생길 때마다 우선 상환 약속'
+                    : repaymentPolicy === 'interest_only'
+                    ? '예: 국민은행 거치기간 매월 이자만 납부 · 만기 전 상환 계획'
+                    : '예: 아파트 담보대출 30년 만기 · 중도상환수수료 여부'
+                }
                 className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg"
               />
             </div>
@@ -418,7 +766,7 @@ export const DebtSnowballView: React.FC<DebtSnowballViewProps> = ({
               등록된 잔여 부채가 없습니다!
             </p>
             <p className="text-sm text-slate-500">
-              모든 부채를 상환하셨거나, 상환 계획을 세울 부채를 등록해 보세요.
+              모든 부채를 상환하셨거나, 상환 계획을 세울 부채(원리금 · 이자만 납부 · 지인 차용 등)를 등록해 보세요.
             </p>
           </div>
         ) : (
@@ -427,12 +775,12 @@ export const DebtSnowballView: React.FC<DebtSnowballViewProps> = ({
               <thead>
                 <tr className="border-b border-slate-200 bg-slate-50 text-xs text-slate-600">
                   <th className="py-3 px-4 text-center font-semibold">스노우볼 우선순위</th>
-                  <th className="py-3 px-4 text-left font-semibold">채권자</th>
-                  <th className="py-3 px-4 text-right font-semibold">대출잔액</th>
-                  <th className="py-3 px-4 text-right font-semibold">월상환액</th>
+                  <th className="py-3 px-4 text-left font-semibold">채권자 · 부채종류 · 상환정책</th>
+                  <th className="py-3 px-4 text-right font-semibold">남은 잔액</th>
+                  <th className="py-3 px-4 text-right font-semibold">월 납부액 / 정책</th>
                   <th className="py-3 px-4 text-right font-semibold">이자율</th>
                   <th className="py-3 px-4 text-right font-semibold">눈덩이 가속 상환액</th>
-                  <th className="py-3 px-4 text-center font-semibold">부채완납예정일</th>
+                  <th className="py-3 px-4 text-center font-semibold">완납 예정 · 상환 기한</th>
                   <th className="py-3 px-4 text-right font-semibold">예상 이자</th>
                   <th className="py-3 px-4 text-right font-semibold">관리</th>
                 </tr>
@@ -458,8 +806,25 @@ export const DebtSnowballView: React.FC<DebtSnowballViewProps> = ({
                         )}
                       </td>
                       <td className="py-3 px-4">
-                        <p className="font-semibold text-slate-900">{row.debt.creditor}</p>
-                        <p className="text-xs text-slate-500">
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <p className="font-semibold text-slate-900">{row.debt.creditor}</p>
+                          <span
+                            className={`text-[11px] font-medium ${
+                              row.isAdHoc
+                                ? 'text-amber-700'
+                                : row.isInterestOnly
+                                ? 'text-sky-700'
+                                : 'text-slate-500'
+                            }`}
+                          >
+                            {row.isAdHoc
+                              ? '· 돈 생길 때마다 상환'
+                              : row.isInterestOnly
+                              ? '· 매월 이자만 납부'
+                              : '· 매월 원리금 상환'}
+                          </span>
+                        </div>
+                        <p className="text-xs text-slate-500 mt-0.5">
                           {row.debt.debtType}
                           {row.debt.memo ? ` · ${row.debt.memo}` : ''}
                         </p>
@@ -467,20 +832,100 @@ export const DebtSnowballView: React.FC<DebtSnowballViewProps> = ({
                       <td className="py-3 px-4 text-right font-mono-num font-semibold text-slate-900">
                         {formatKRW(row.debt.balance)}
                       </td>
-                      <td className="py-3 px-4 text-right font-mono-num text-slate-700">
-                        {formatKRW(row.debt.monthlyPayment)}
+                      <td className="py-3 px-4 text-right font-mono-num">
+                        {row.isAdHoc ? (
+                          <span className="text-xs font-medium text-amber-700">
+                            고정액 없음 (수시)
+                          </span>
+                        ) : row.isInterestOnly ? (
+                          <div>
+                            <span className="text-sky-700 font-medium">
+                              {formatKRW(row.monthlyOutflow)}
+                            </span>
+                            <p className="text-[11px] text-sky-600">이자만 (원금 유지)</p>
+                          </div>
+                        ) : (
+                          <span className="text-slate-700">
+                            {formatKRW(row.debt.monthlyPayment)}
+                          </span>
+                        )}
                       </td>
                       <td className="py-3 px-4 text-right font-mono-num text-slate-700">
                         {row.debt.interestRate.toFixed(1)}%
                       </td>
-                      <td className="py-3 px-4 text-right font-mono-num text-emerald-700 font-medium">
-                        {formatKRW(row.effectiveFirstRolloverPayment)}
+                      <td className="py-3 px-4 text-right font-mono-num font-medium">
+                        {row.isUnscheduled ? (
+                          row.isInterestOnly &&
+                          row.dueDate &&
+                          (row.monthsUntilDue ?? 0) > 0 ? (
+                            <div>
+                              <span className="text-xs text-sky-700 font-semibold">
+                                월 {formatKRW(Math.round(row.debt.balance / (row.monthsUntilDue ?? 1)))}
+                              </span>
+                              <p className="text-[11px] text-slate-500 font-normal">
+                                기한 내 원금 적립 시
+                              </p>
+                            </div>
+                          ) : (
+                            <span className="text-xs text-slate-500 font-normal">
+                              {row.isInterestOnly ? '추가 상환 필요' : '여유자금 발생 시'}
+                            </span>
+                          )
+                        ) : (
+                          <span className="text-emerald-700">
+                            {formatKRW(row.effectiveFirstRolloverPayment)}
+                          </span>
+                        )}
                       </td>
                       <td className="py-3 px-4 text-center font-mono-num">
-                        <span className="font-semibold text-slate-900">
-                          {formatYM(row.payoffYM)}
-                        </span>
-                        <p className="text-[11px] text-slate-500">{row.monthsToPayoff}개월 후</p>
+                        {row.isUnscheduled ? (
+                          row.isInterestOnly ? (
+                            <>
+                              <span className="text-xs font-semibold text-sky-800">원금 유지</span>
+                              <p className="text-[11px] text-slate-500">이자만 납부 중</p>
+                            </>
+                          ) : (
+                            <>
+                              <span className="text-xs font-semibold text-amber-800">수시 상환</span>
+                              <p className="text-[11px] text-slate-500">여유자금으로 갚기</p>
+                            </>
+                          )
+                        ) : (
+                          <>
+                            <span className="font-semibold text-slate-900">
+                              {formatYM(row.payoffYM)}
+                            </span>
+                            <p className="text-[11px] text-slate-500">
+                              {formatDurationKR(row.monthsToPayoff)} 후
+                            </p>
+                          </>
+                        )}
+                        {row.dueDate && (
+                          <div className="mt-1 pt-1 border-t border-slate-100 text-[11px] leading-tight">
+                            <p className="text-slate-600">기한 {row.dueDate.replace(/-/g, '.')}</p>
+                            {row.isOverdue ? (
+                              <p className="text-red-700 font-semibold">상환 기한 경과</p>
+                            ) : row.exceedsDueDate ? (
+                              <p className="text-red-700 font-semibold">
+                                기한{' '}
+                                {formatDurationKR(
+                                  row.monthsToPayoff - (row.monthsUntilDue ?? 0)
+                                )}{' '}
+                                초과
+                              </p>
+                            ) : row.monthsAheadOfDue !== null && row.monthsAheadOfDue > 0 ? (
+                              <p className="text-emerald-700 font-medium">
+                                기한 내 ({formatDurationKR(row.monthsAheadOfDue)} 단축)
+                              </p>
+                            ) : row.monthsUntilDue !== null ? (
+                              <p className="text-sky-700 font-medium">
+                                {row.monthsUntilDue === 0
+                                  ? '이번 달 만기'
+                                  : `${formatDurationKR(row.monthsUntilDue)} 남음`}
+                              </p>
+                            ) : null}
+                          </div>
+                        )}
                       </td>
                       <td className="py-3 px-4 text-right font-mono-num text-slate-600">
                         {formatKRW(row.totalInterest)}
@@ -489,17 +934,37 @@ export const DebtSnowballView: React.FC<DebtSnowballViewProps> = ({
                         <button
                           type="button"
                           onClick={() =>
-                            onRecordPayment(
-                              row.debt.id,
-                              isFirst
+                            openPaymentModal(
+                              row.debt,
+                              row.isAdHoc
+                                ? 0
+                                : row.isInterestOnly
+                                ? row.monthlyOutflow
+                                : isFirst
                                 ? row.debt.monthlyPayment + state.snowballExtraMonthly
                                 : row.debt.monthlyPayment
                             )
                           }
-                          className="px-2.5 py-1 mr-1 text-xs font-medium bg-emerald-50 text-emerald-800 border border-emerald-200 rounded hover:bg-emerald-100 cursor-pointer"
-                          title="이달 상환액을 대출잔액에서 차감"
+                          className={`px-2.5 py-1 mr-1 text-xs font-medium border rounded cursor-pointer ${
+                            row.isAdHoc
+                              ? 'bg-amber-50 text-amber-800 border-amber-200 hover:bg-amber-100'
+                              : row.isInterestOnly
+                              ? 'bg-sky-50 text-sky-800 border-sky-200 hover:bg-sky-100'
+                              : 'bg-emerald-50 text-emerald-800 border-emerald-200 hover:bg-emerald-100'
+                          }`}
+                          title={
+                            row.isAdHoc
+                              ? '돈이 생겼을 때 원하는 금액만큼 상환 반영'
+                              : row.isInterestOnly
+                              ? '월 이자 납부 또는 원금 일부 상환 기록'
+                              : '이달 상환액을 대출잔액에서 차감'
+                          }
                         >
-                          상환반영
+                          {row.isAdHoc
+                            ? '수시 상환'
+                            : row.isInterestOnly
+                            ? '이자·원금 반영'
+                            : '상환반영'}
                         </button>
                         <button
                           type="button"
@@ -536,11 +1001,13 @@ export const DebtSnowballView: React.FC<DebtSnowballViewProps> = ({
                 눈덩이 전략 잔여 부채 감소 추이
               </h3>
               <p className="text-xs text-slate-500 mt-0.5">
-                앞 순위 부채가 완납될수록 다음 부채의 상환액이 가속화되어 완납 시점이 앞당겨집니다.
+                원리금 부채가 완납될수록 여유 상환액이 다음 부채(이자만 납부 · 수시 상환 포함)로 이어집니다.
               </p>
             </div>
             <span className="text-xs font-mono-num text-emerald-700 font-semibold">
-              최종 완납 목표: {formatYM(sim.debtFreeYM)}
+              {sim.hasUnscheduledDebts
+                ? `미정기 상환 잔여 ${formatKRW(sim.interestOnlyBalance + sim.adHocBalance)}`
+                : `최종 완납 목표: ${formatYM(sim.debtFreeYM)}`}
             </span>
           </div>
 
@@ -572,6 +1039,217 @@ export const DebtSnowballView: React.FC<DebtSnowballViewProps> = ({
           </div>
         </div>
       )}
+
+      {/* Repayment Amount Modal (supports monthly, interest-only, & ad-hoc payments) */}
+      {paymentModal && (() => {
+        const { debt } = paymentModal;
+        const policy = getDebtPolicy(debt);
+        const enteredAmount = Number(paymentAmountStr.replace(/,/g, '')) || 0;
+        const isInterestOnlyRecord = paymentMode === 'interest_only';
+        const nextBalance = isInterestOnlyRecord
+          ? debt.balance
+          : Math.max(0, debt.balance - enteredAmount);
+        const isAdHoc = policy === 'whenever';
+        const isInterestOnlyDebt = policy === 'interest_only';
+        const calcMonthlyInterest = Math.round(
+          debt.balance * (Math.max(0, debt.interestRate) / 100 / 12)
+        );
+
+        return (
+          <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/50 no-print">
+            <form
+              onSubmit={handleConfirmPayment}
+              role="dialog"
+              aria-modal="true"
+              aria-labelledby="debt-payment-modal-title"
+              className="bg-white border border-slate-200 rounded-xl max-w-md w-full p-6 space-y-5 shadow-xl"
+            >
+              <div className="flex items-start justify-between gap-3">
+                <div>
+                  <p
+                    className={`text-xs font-medium ${
+                      isInterestOnlyDebt ? 'text-sky-700' : 'text-amber-700'
+                    }`}
+                  >
+                    {isInterestOnlyDebt
+                      ? '매월 이자만 납부 · 원금 선택 상환'
+                      : isAdHoc
+                      ? '돈 생길 때마다 수시 상환'
+                      : '월 원리금 상환 반영'}
+                  </p>
+                  <h3
+                    id="debt-payment-modal-title"
+                    className="text-base font-bold text-slate-900 mt-0.5"
+                  >
+                    {debt.creditor} ({debt.debtType})
+                  </h3>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setPaymentModal(null)}
+                  className="p-1 text-slate-400 hover:text-slate-700 cursor-pointer"
+                  aria-label="닫기"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              {isInterestOnlyDebt && (
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    onClick={() => handleSwitchModalMode('interest_only')}
+                    className={`py-2 px-3 text-xs font-semibold rounded-lg border cursor-pointer ${
+                      paymentMode === 'interest_only'
+                        ? 'bg-sky-700 text-white border-sky-700'
+                        : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-50'
+                    }`}
+                  >
+                    월 이자만 납부 (원금 유지)
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleSwitchModalMode('principal')}
+                    className={`py-2 px-3 text-xs font-semibold rounded-lg border cursor-pointer ${
+                      paymentMode === 'principal'
+                        ? 'bg-emerald-700 text-white border-emerald-700'
+                        : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-50'
+                    }`}
+                  >
+                    원금 일부/전액 상환
+                  </button>
+                </div>
+              )}
+
+              <div className="bg-slate-50 border border-slate-200 rounded-lg p-3.5 flex items-center justify-between text-xs">
+                <span className="text-slate-600">현재 남은 대출 원금</span>
+                <span className="font-mono-num font-bold text-slate-900 text-sm">
+                  {formatKRW(debt.balance)}
+                </span>
+              </div>
+
+              <div className="space-y-2">
+                <label
+                  htmlFor="debt-pay-amount"
+                  className="block text-xs font-semibold text-slate-700"
+                >
+                  {isInterestOnlyRecord ? '이번 달 납부할 이자 금액 (원)' : '이번에 상환할 원금 금액 (원)'}
+                </label>
+                <input
+                  id="debt-pay-amount"
+                  type="number"
+                  required
+                  min={1}
+                  max={isInterestOnlyRecord ? 10000000000 : debt.balance}
+                  value={paymentAmountStr}
+                  onChange={(e) => setPaymentAmountStr(e.target.value)}
+                  placeholder={isInterestOnlyRecord ? '예: 45000' : '예: 100000'}
+                  className="w-full px-3 py-2.5 text-sm font-mono-num border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-600"
+                  autoFocus
+                />
+
+                {isInterestOnlyRecord ? (
+                  <div className="flex flex-wrap gap-1.5 pt-1">
+                    {debt.monthlyPayment > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => setPaymentAmountStr(String(debt.monthlyPayment))}
+                        className="px-2.5 py-1 text-xs font-medium bg-sky-50 text-sky-800 border border-sky-200 rounded hover:bg-sky-100 cursor-pointer"
+                      >
+                        약정 월 이자 ({formatKRW(debt.monthlyPayment)})
+                      </button>
+                    )}
+                    {calcMonthlyInterest > 0 && calcMonthlyInterest !== debt.monthlyPayment && (
+                      <button
+                        type="button"
+                        onClick={() => setPaymentAmountStr(String(calcMonthlyInterest))}
+                        className="px-2.5 py-1 text-xs font-medium bg-slate-100 text-slate-700 rounded hover:bg-slate-200 cursor-pointer"
+                      >
+                        계산 이자 ({formatKRW(calcMonthlyInterest)})
+                      </button>
+                    )}
+                  </div>
+                ) : (
+                  <div className="flex flex-wrap gap-1.5 pt-1">
+                    {[50000, 100000, 300000, 500000].map((inc) => (
+                      <button
+                        key={inc}
+                        type="button"
+                        onClick={() => {
+                          const curr = Number(paymentAmountStr.replace(/,/g, '')) || 0;
+                          setPaymentAmountStr(String(Math.min(debt.balance, curr + inc)));
+                        }}
+                        className="px-2.5 py-1 text-xs font-medium bg-slate-100 text-slate-700 rounded hover:bg-slate-200 cursor-pointer"
+                      >
+                        +{(inc / 10000).toLocaleString('ko-KR')}만원
+                      </button>
+                    ))}
+                    <button
+                      type="button"
+                      onClick={() => setPaymentAmountStr(String(debt.balance))}
+                      className="px-2.5 py-1 text-xs font-semibold bg-emerald-50 text-emerald-800 border border-emerald-200 rounded hover:bg-emerald-100 cursor-pointer"
+                    >
+                      전액 상환
+                    </button>
+                  </div>
+                )}
+              </div>
+
+              {enteredAmount > 0 && (
+                <div
+                  className={`rounded-lg p-3 text-xs flex items-center justify-between border ${
+                    isInterestOnlyRecord
+                      ? 'bg-sky-50 border-sky-200'
+                      : 'bg-emerald-50 border-emerald-200'
+                  }`}
+                >
+                  <span className={isInterestOnlyRecord ? 'text-sky-900' : 'text-emerald-900'}>
+                    {isInterestOnlyRecord ? '납부 후 대출 원금' : '상환 후 예상 잔액'}
+                  </span>
+                  <span
+                    className={`font-mono-num font-bold ${
+                      isInterestOnlyRecord ? 'text-sky-800' : 'text-emerald-800'
+                    }`}
+                  >
+                    {isInterestOnlyRecord
+                      ? `${formatKRW(debt.balance)} (원금 유지)`
+                      : nextBalance === 0
+                      ? '0원 (전액 완납!)'
+                      : formatKRW(nextBalance)}
+                  </span>
+                </div>
+              )}
+
+              <p className="text-[11px] text-slate-500">
+                {isInterestOnlyRecord
+                  ? '확인 시 대출 원금은 그대로 유지되며, 30일 청지기 가계부 지출 내역에 월 이자 납부로 기록됩니다.'
+                  : '확인 시 부채 잔액이 차감되고 30일 청지기 가계부 지출 내역에도 자동으로 기록됩니다.'}
+              </p>
+
+              <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-100">
+                <button
+                  type="button"
+                  onClick={() => setPaymentModal(null)}
+                  className="px-4 py-2 text-xs font-medium bg-white border border-slate-300 text-slate-700 rounded-lg hover:bg-slate-50 cursor-pointer"
+                >
+                  취소
+                </button>
+                <button
+                  type="submit"
+                  disabled={enteredAmount <= 0}
+                  className={`px-4 py-2 text-xs font-semibold text-white rounded-lg disabled:opacity-50 cursor-pointer ${
+                    isInterestOnlyRecord
+                      ? 'bg-sky-700 hover:bg-sky-800'
+                      : 'bg-emerald-700 hover:bg-emerald-800'
+                  }`}
+                >
+                  {isInterestOnlyRecord ? '월 이자 납부 기록' : '상환 확정 및 가계부 반영'}
+                </button>
+              </div>
+            </form>
+          </div>
+        );
+      })()}
     </div>
   );
 };
