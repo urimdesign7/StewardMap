@@ -1,5 +1,6 @@
 import React from 'react';
 import { BookOpen, Compass, ShieldCheck } from 'lucide-react';
+import { PWAInstallButton } from './PWAInstallButton';
 
 interface LoginViewProps {
   onGoogleLogin: () => void;
@@ -94,6 +95,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
               </svg>
               <span>{isSigningIn ? '로그인 진행 중...' : 'Google 계정으로 로그인'}</span>
             </button>
+            <PWAInstallButton variant="login" />
           </div>
 
           <p className="text-[11px] text-slate-400 leading-relaxed">

@@ -35,6 +35,7 @@ import { MoneyMapView } from './components/MoneyMapView';
 import { OwnershipDeedView } from './components/OwnershipDeedView';
 import { PledgeView } from './components/PledgeView';
 import { ProposalPptView } from './components/ProposalPptView';
+import { PWAInstallButton } from './components/PWAInstallButton';
 import { ScriptureView } from './components/ScriptureView';
 import { createEmptyState, createSampleState } from './data/defaults';
 import { auth, googleProvider } from './firebase';
@@ -691,6 +692,7 @@ export default function App() {
           </div>
 
           <div className="space-y-2">
+            <PWAInstallButton variant="sidebar" />
             <div className="grid grid-cols-2 gap-1.5">
               <button
                 type="button"
@@ -849,6 +851,7 @@ export default function App() {
                   초기세팅
                 </button>
               </div>
+              <PWAInstallButton variant="sidebar" />
             </div>
           </div>
         </div>
@@ -957,6 +960,8 @@ export default function App() {
               <Calculator className="w-3.5 h-3.5 text-emerald-700" />
               <span>계산기</span>
             </button>
+
+            <PWAInstallButton variant="header" />
           </div>
         </header>
 
