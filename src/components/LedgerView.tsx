@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
+  Calculator,
   CheckCircle2,
   Download,
   Edit3,
@@ -28,6 +29,8 @@ interface LedgerViewProps {
   onUpdateAccount: (account: AccountCategory) => void;
   onDeleteAccount: (id: string) => void;
   initialShowForm?: boolean;
+  onOpenCalculator?: () => void;
+  prefillAmountRequest?: { amount: number; nonce: number } | null;
 }
 
 const PAYMENT_METHODS: PaymentMethod[] = [
@@ -47,6 +50,8 @@ export const LedgerView: React.FC<LedgerViewProps> = ({
   onUpdateAccount,
   onDeleteAccount,
   initialShowForm = false,
+  onOpenCalculator,
+  prefillAmountRequest = null,
 }) => {
   const [subTab, setSubTab] = useState<'ledger' | 'accounts'>('ledger');
   const [groupFilter, setGroupFilter] = useState<'all' | MajorGroupKey>('all');
@@ -75,6 +80,14 @@ export const LedgerView: React.FC<LedgerViewProps> = ({
   const [amountStr, setAmountStr] = useState('');
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>('체크카드');
   const [memo, setMemo] = useState('');
+
+  useEffect(() => {
+    if (prefillAmountRequest && prefillAmountRequest.amount > 0) {
+      setSubTab('ledger');
+      setShowForm(true);
+      setAmountStr(String(Math.round(prefillAmountRequest.amount)));
+    }
+  }, [prefillAmountRequest]);
 
   // Account management state
   const [newAcctGroup, setNewAcctGroup] = useState<MajorGroupKey>('living');
@@ -423,6 +436,16 @@ export const LedgerView: React.FC<LedgerViewProps> = ({
                 {showForm ? <X className="w-3.5 h-3.5" /> : <Plus className="w-3.5 h-3.5" />}
                 {showForm ? '입력창 닫기' : '내역 기록하기'}
               </button>
+              {onOpenCalculator && (
+                <button
+                  type="button"
+                  onClick={onOpenCalculator}
+                  className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium bg-white border border-slate-300 text-slate-700 rounded-lg hover:bg-slate-50 whitespace-nowrap shrink-0 cursor-pointer"
+                >
+                  <Calculator className="w-3.5 h-3.5 text-emerald-700" />
+                  <span>계산기</span>
+                </button>
+              )}
             </div>
           </div>
 

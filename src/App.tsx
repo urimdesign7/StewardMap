@@ -3,6 +3,7 @@ import { onAuthStateChanged, signInWithPopup, signOut, User } from 'firebase/aut
 import {
   AlertTriangle,
   BookOpen,
+  Calculator,
   Calendar,
   ChevronDown,
   Compass,
@@ -25,6 +26,7 @@ import {
   X,
 } from 'lucide-react';
 import { BudgetView } from './components/BudgetView';
+import { CalculatorModal } from './components/CalculatorModal';
 import { DashboardView } from './components/DashboardView';
 import { DebtSnowballView } from './components/DebtSnowballView';
 import { LedgerView } from './components/LedgerView';
@@ -126,6 +128,11 @@ export default function App() {
 
   const [activeTab, setActiveTab] = useState<TabKey>('dashboard');
   const [ledgerOpenFormOnVisit, setLedgerOpenFormOnVisit] = useState(false);
+  const [calculatorOpen, setCalculatorOpen] = useState(false);
+  const [prefillAmountRequest, setPrefillAmountRequest] = useState<{
+    amount: number;
+    nonce: number;
+  } | null>(null);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [collapsedGroups, setCollapsedGroups] = useState<Record<string, boolean>>({});
@@ -324,6 +331,13 @@ export default function App() {
   };
 
   const handleQuickAddEntry = () => {
+    setLedgerOpenFormOnVisit(true);
+    setActiveTab('ledger');
+    setMobileMenuOpen(false);
+  };
+
+  const handleApplyCalculatorAmount = (amount: number) => {
+    setPrefillAmountRequest({ amount, nonce: Date.now() });
     setLedgerOpenFormOnVisit(true);
     setActiveTab('ledger');
     setMobileMenuOpen(false);
@@ -933,6 +947,16 @@ export default function App() {
               <Plus className="w-3.5 h-3.5" />
               <span>내역 기록</span>
             </button>
+
+            <button
+              type="button"
+              onClick={() => setCalculatorOpen(true)}
+              className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium rounded-lg border border-slate-300 bg-white text-slate-700 hover:bg-slate-50 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              aria-label="계산기 열기"
+            >
+              <Calculator className="w-3.5 h-3.5 text-emerald-700" />
+              <span>계산기</span>
+            </button>
           </div>
         </header>
 
@@ -966,6 +990,8 @@ export default function App() {
               onUpdateAccount={handleUpdateAccount}
               onDeleteAccount={handleDeleteAccount}
               initialShowForm={ledgerOpenFormOnVisit}
+              onOpenCalculator={() => setCalculatorOpen(true)}
+              prefillAmountRequest={prefillAmountRequest}
             />
           )}
 
@@ -1114,6 +1140,13 @@ export default function App() {
           </div>
         );
       })()}
+
+      {/* Calculator Popup */}
+      <CalculatorModal
+        isOpen={calculatorOpen}
+        onClose={() => setCalculatorOpen(false)}
+        onApplyToEntry={handleApplyCalculatorAmount}
+      />
 
       {/* Transient Feedback Toast */}
       {toastMessage && (
