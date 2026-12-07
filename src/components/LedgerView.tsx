@@ -1,7 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
-  Calculator,
   CheckCircle2,
   Download,
   Edit3,
@@ -29,7 +28,6 @@ interface LedgerViewProps {
   onUpdateAccount: (account: AccountCategory) => void;
   onDeleteAccount: (id: string) => void;
   initialShowForm?: boolean;
-  onOpenCalculator?: () => void;
   prefillAmountRequest?: { amount: number; nonce: number } | null;
 }
 
@@ -41,6 +39,14 @@ const PAYMENT_METHODS: PaymentMethod[] = [
   '신용카드',
 ];
 
+function getTodayDateString(): string {
+  const now = new Date();
+  const year = now.getFullYear();
+  const month = String(now.getMonth() + 1).padStart(2, '0');
+  const day = String(now.getDate()).padStart(2, '0');
+  return `${year}-${month}-${day}`;
+}
+
 export const LedgerView: React.FC<LedgerViewProps> = ({
   state,
   onAddEntry,
@@ -50,7 +56,6 @@ export const LedgerView: React.FC<LedgerViewProps> = ({
   onUpdateAccount,
   onDeleteAccount,
   initialShowForm = false,
-  onOpenCalculator,
   prefillAmountRequest = null,
 }) => {
   const [subTab, setSubTab] = useState<'ledger' | 'accounts'>('ledger');
@@ -61,17 +66,18 @@ export const LedgerView: React.FC<LedgerViewProps> = ({
   // Form state
   const [showForm, setShowForm] = useState(initialShowForm);
   const [editingId, setEditingId] = useState<string | null>(null);
-  const [date, setDate] = useState(`${state.selectedMonth}-24`);
+  const [date, setDate] = useState<string>(() => getTodayDateString());
 
   useEffect(() => {
     if (initialShowForm) {
       setSubTab('ledger');
+      setDate(getTodayDateString());
       setShowForm(true);
     }
   }, [initialShowForm]);
 
   useEffect(() => {
-    setDate(`${state.selectedMonth}-24`);
+    setDate(getTodayDateString());
     setSelectedDayFilter(null);
   }, [state.selectedMonth]);
   const [group, setGroup] = useState<MajorGroupKey>('living');
@@ -172,7 +178,7 @@ export const LedgerView: React.FC<LedgerViewProps> = ({
 
   const resetForm = () => {
     setEditingId(null);
-    setDate(`${state.selectedMonth}-24`);
+    setDate(getTodayDateString());
     setGroup('living');
     const firstLiving = activeAccounts.find((a) => a.group === 'living');
     setAccountId(firstLiving?.id || '');
@@ -428,7 +434,11 @@ export const LedgerView: React.FC<LedgerViewProps> = ({
               <button
                 type="button"
                 onClick={() => {
-                  if (showForm && editingId) resetForm();
+                  if (showForm && editingId) {
+                    resetForm();
+                  } else if (!showForm && selectedDayFilter === null) {
+                    setDate(getTodayDateString());
+                  }
                   setShowForm(!showForm);
                 }}
                 className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold bg-emerald-700 text-white rounded-lg hover:bg-emerald-800 whitespace-nowrap shrink-0 cursor-pointer"
@@ -436,16 +446,6 @@ export const LedgerView: React.FC<LedgerViewProps> = ({
                 {showForm ? <X className="w-3.5 h-3.5" /> : <Plus className="w-3.5 h-3.5" />}
                 {showForm ? '입력창 닫기' : '내역 기록하기'}
               </button>
-              {onOpenCalculator && (
-                <button
-                  type="button"
-                  onClick={onOpenCalculator}
-                  className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium bg-white border border-slate-300 text-slate-700 rounded-lg hover:bg-slate-50 whitespace-nowrap shrink-0 cursor-pointer"
-                >
-                  <Calculator className="w-3.5 h-3.5 text-emerald-700" />
-                  <span>계산기</span>
-                </button>
-              )}
             </div>
           </div>
 

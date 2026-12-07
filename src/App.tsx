@@ -995,7 +995,6 @@ export default function App() {
               onUpdateAccount={handleUpdateAccount}
               onDeleteAccount={handleDeleteAccount}
               initialShowForm={ledgerOpenFormOnVisit}
-              onOpenCalculator={() => setCalculatorOpen(true)}
               prefillAmountRequest={prefillAmountRequest}
             />
           )}
