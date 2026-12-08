@@ -5,10 +5,12 @@ import {
   doc,
   getDoc,
   getDocs,
+  limit,
   onSnapshot,
   query,
   serverTimestamp,
   setDoc,
+  Timestamp,
   updateDoc,
   where,
   writeBatch,
@@ -18,15 +20,20 @@ import { db, handleFirestoreError, OperationType } from '../firebase';
 import {
   AccountCategory,
   BudgetAdjustmentItem,
+  CardType,
+  CardUsageEntry,
   DebtItem,
   LedgerEntry,
   MajorGroupKey,
+  ManagedUserRecord,
   MoneyMapDestination,
   OwnershipDeedState,
   PaymentMethod,
   RepaymentPolicy,
   StewardshipAppState,
   StewardshipPledgeState,
+  UserAccountStatus,
+  UserAuthProvider,
   VerseMemo,
 } from '../types/stewardship';
 
@@ -36,6 +43,7 @@ const DATE_REGEX = /^[0-9]{4}-[0-9]{2}-[0-9]{2}$/;
 
 const VALID_GROUPS: MajorGroupKey[] = ['income', 'giving', 'tax', 'savings', 'debt', 'living'];
 const VALID_PAYMENTS: PaymentMethod[] = ['계좌이체', '체크카드', '현금', '자동이체', '신용카드'];
+const VALID_CARD_TYPES: CardType[] = ['신용카드', '체크카드'];
 const VALID_PRIORITIES: ('높음' | '보통' | '낮음')[] = ['높음', '보통', '낮음'];
 const VALID_SNOWBALL_MODES: ('snowball' | 'avalanche' | 'manual')[] = [
   'snowball',
@@ -223,6 +231,24 @@ function buildPledgeCreatePayload(uid: string, pledge: StewardshipPledgeState) {
   };
 }
 
+function buildCardUsageCreatePayload(uid: string, item: CardUsageEntry) {
+  const safeDate = sanitizeDate(item.date);
+  const safeMonth = MONTH_REGEX.test(item.month) ? item.month : safeDate.slice(0, 7);
+  return {
+    ownerId: uid,
+    month: safeMonth,
+    date: safeDate,
+    cardName: clampRequiredStr(item.cardName, 60, '카드'),
+    cardType: VALID_CARD_TYPES.includes(item.cardType) ? item.cardType : '신용카드',
+    category: clampRequiredStr(item.category, 40, '월 청구 총액'),
+    description: clampRequiredStr(item.description, 160, '카드 사용'),
+    amount: clampNum(item.amount, 1, 100000000000),
+    memo: clampStr(item.memo, 300),
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  };
+}
+
 async function seedSubcollectionsFromState(uid: string, initialState: StewardshipAppState) {
   type Op = { ref: ReturnType<typeof doc>; data: Record<string, unknown> };
   const ops: Op[] = [];
@@ -270,6 +296,14 @@ async function seedSubcollectionsFromState(uid: string, initialState: Stewardshi
     ops.push({
       ref: doc(db, 'users', uid, 'debts', id),
       data: buildDebtCreatePayload(uid, d),
+    });
+  }
+
+  for (const c of initialState.cardUsages || []) {
+    const id = sanitizeId(c.id, 'card');
+    ops.push({
+      ref: doc(db, 'users', uid, 'cardUsages', id),
+      data: buildCardUsageCreatePayload(uid, c),
     });
   }
 
@@ -321,12 +355,31 @@ async function seedSubcollectionsFromState(uid: string, initialState: Stewardshi
   }
 }
 
+function detectAuthProvider(user: User): UserAuthProvider {
+  return user.providerData.some((p) => p.providerId === 'google.com') ? 'google' : 'password';
+}
+
+function toIsoTimestamp(val: unknown): string | null {
+  if (val instanceof Timestamp) {
+    return val.toDate().toISOString();
+  }
+  if (val && typeof val === 'object' && 'toDate' in val && typeof (val as { toDate: () => Date }).toDate === 'function') {
+    try {
+      return (val as { toDate: () => Date }).toDate().toISOString();
+    } catch {
+      return null;
+    }
+  }
+  return null;
+}
+
 export async function ensureUserCloudInitialized(
   user: User,
   localFallbackState: StewardshipAppState
 ): Promise<void> {
   const userPath = `users/${user.uid}`;
   const userRef = doc(db, 'users', user.uid);
+  const authProvider = detectAuthProvider(user);
   let snap;
   try {
     snap = await getDoc(userRef);
@@ -346,6 +399,10 @@ export async function ensureUserCloudInitialized(
         snowballMode: VALID_SNOWBALL_MODES.includes(localFallbackState.snowballMode)
           ? localFallbackState.snowballMode
           : 'snowball',
+        authProvider,
+        status: 'active',
+        adminMemo: '',
+        lastLoginAt: serverTimestamp(),
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
       });
@@ -359,6 +416,8 @@ export async function ensureUserCloudInitialized(
         displayName: clampStr(user.displayName, 120),
         email: clampStr(user.email, 200),
         photoURL: clampStr(user.photoURL, 500),
+        authProvider,
+        lastLoginAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
       });
     } catch (error) {
@@ -367,11 +426,22 @@ export async function ensureUserCloudInitialized(
   }
 }
 
+export async function cloudCheckAdminGrant(uid: string): Promise<boolean> {
+  const path = `admins/${uid}`;
+  try {
+    const snap = await getDoc(doc(db, 'admins', uid));
+    return snap.exists();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.GET, path);
+  }
+}
+
 export function subscribeUserLedger(
   uid: string,
   onStateChange: (nextState: StewardshipAppState) => void,
   onLoaded: () => void,
-  onError: (err: Error) => void
+  onError: (err: Error) => void,
+  onProfileMetaChange?: (meta: { status: UserAccountStatus }) => void
 ): () => void {
   let latest: StewardshipAppState = {
     selectedMonth: sanitizeMonth(undefined),
@@ -380,6 +450,7 @@ export function subscribeUserLedger(
     budgets: {},
     adjustments: [],
     debts: [],
+    cardUsages: [],
     snowballExtraMonthly: 0,
     snowballMode: 'snowball',
     moneyMap: DEFAULT_MONEY_MAP,
@@ -395,6 +466,7 @@ export function subscribeUserLedger(
     budgets: false,
     adjustments: false,
     debts: false,
+    cardUsages: false,
     moneyMap: false,
     ownership: false,
     pledge: false,
@@ -435,6 +507,11 @@ export function subscribeUserLedger(
               ? d.snowballMode
               : 'snowball',
           };
+          if (onProfileMetaChange) {
+            onProfileMetaChange({
+              status: d.status === 'suspended' ? 'suspended' : 'active',
+            });
+          }
         }
         readyFlags.profile = true;
         emit();
@@ -681,6 +758,42 @@ export function subscribeUserLedger(
         emit();
       },
       handleSnapErr(`users/${uid}/verseMemos`, OperationType.LIST)
+    )
+  );
+
+  // 11. Standalone Card Usages (strictly excluded from main ledger totals)
+  unsubs.push(
+    onSnapshot(
+      query(collection(db, 'users', uid, 'cardUsages'), where('ownerId', '==', uid)),
+      (snap) => {
+        latest = {
+          ...latest,
+          cardUsages: snap.docs
+            .map((docSnap) => {
+              const d = docSnap.data();
+              const safeDate = String(d.date ?? '');
+              const safeMonth =
+                typeof d.month === 'string' && MONTH_REGEX.test(d.month)
+                  ? d.month
+                  : safeDate.slice(0, 7);
+              return {
+                id: docSnap.id,
+                month: safeMonth,
+                date: safeDate,
+                cardName: String(d.cardName ?? ''),
+                cardType: d.cardType === '체크카드' ? '체크카드' : '신용카드',
+                category: String(d.category ?? '월 청구 총액'),
+                description: String(d.description ?? ''),
+                amount: Number(d.amount ?? 0),
+                memo: d.memo ? String(d.memo) : undefined,
+              } as CardUsageEntry;
+            })
+            .sort((a, b) => b.date.localeCompare(a.date)),
+        };
+        readyFlags.cardUsages = true;
+        emit();
+      },
+      handleSnapErr(`users/${uid}/cardUsages`, OperationType.LIST)
     )
   );
 
@@ -1110,6 +1223,50 @@ export async function cloudSaveVerseMemo(uid: string, verseKey: string, memo: Ve
   }
 }
 
+export async function cloudAddCardUsage(uid: string, item: Omit<CardUsageEntry, 'id'>) {
+  const id = sanitizeId(`card-${Date.now()}`, 'card');
+  const path = `users/${uid}/cardUsages/${id}`;
+  try {
+    await setDoc(
+      doc(db, 'users', uid, 'cardUsages', id),
+      buildCardUsageCreatePayload(uid, { ...item, id })
+    );
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, path);
+  }
+}
+
+export async function cloudUpdateCardUsage(uid: string, item: CardUsageEntry) {
+  const id = sanitizeId(item.id, 'card');
+  const path = `users/${uid}/cardUsages/${id}`;
+  const safeDate = sanitizeDate(item.date);
+  const safeMonth = MONTH_REGEX.test(item.month) ? item.month : safeDate.slice(0, 7);
+  try {
+    await updateDoc(doc(db, 'users', uid, 'cardUsages', id), {
+      month: safeMonth,
+      date: safeDate,
+      cardName: clampRequiredStr(item.cardName, 60, '카드'),
+      cardType: VALID_CARD_TYPES.includes(item.cardType) ? item.cardType : '신용카드',
+      category: clampRequiredStr(item.category, 40, '월 청구 총액'),
+      description: clampRequiredStr(item.description, 160, '카드 사용'),
+      amount: clampNum(item.amount, 1, 100000000000),
+      memo: clampStr(item.memo, 300),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function cloudDeleteCardUsage(uid: string, id: string) {
+  const path = `users/${uid}/cardUsages/${id}`;
+  try {
+    await deleteDoc(doc(db, 'users', uid, 'cardUsages', id));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
 export async function cloudReplaceAllUserData(uid: string, nextState: StewardshipAppState) {
   const subcollections = [
     'accounts',
@@ -1117,6 +1274,7 @@ export async function cloudReplaceAllUserData(uid: string, nextState: Stewardshi
     'budgets',
     'adjustments',
     'debts',
+    'cardUsages',
     'moneyMapSteps',
     'verseMemos',
   ];
@@ -1167,4 +1325,135 @@ export async function cloudReplaceAllUserData(uid: string, nextState: Stewardshi
 
   // Re-seed all subcollections cleanly
   await seedSubcollectionsFromState(uid, nextState);
+}
+
+// --- Admin User Management Helpers ---
+
+export async function cloudFetchManagedUsers(): Promise<ManagedUserRecord[]> {
+  let usersSnap;
+  let adminsSnap;
+  try {
+    [usersSnap, adminsSnap] = await Promise.all([
+      getDocs(query(collection(db, 'users'), limit(200))),
+      getDocs(query(collection(db, 'admins'), limit(200))),
+    ]);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, 'users');
+  }
+
+  const grantedAdminIds = new Set<string>(adminsSnap.docs.map((d) => d.id));
+
+  return usersSnap.docs
+    .map((docSnap) => {
+      const d = docSnap.data();
+      const uid = String(d.uid ?? docSnap.id);
+      const email = String(d.email ?? '');
+      const authProvider: UserAuthProvider =
+        d.authProvider === 'google' || d.authProvider === 'password'
+          ? d.authProvider
+          : String(d.photoURL ?? '').includes('googleusercontent.com')
+            ? 'google'
+            : 'password';
+      const status: UserAccountStatus = d.status === 'suspended' ? 'suspended' : 'active';
+      const isGrantedAdmin = grantedAdminIds.has(uid);
+      const isEffectiveAdmin =
+        authProvider === 'google' ||
+        email.trim().toLowerCase() === 'urimdesign7@gmail.com' ||
+        isGrantedAdmin;
+
+      return {
+        uid,
+        displayName: String(d.displayName ?? ''),
+        email,
+        photoURL: String(d.photoURL ?? ''),
+        authProvider,
+        status,
+        adminMemo: String(d.adminMemo ?? ''),
+        joinedDate: d.joinedDate ? sanitizeOptionalDate(String(d.joinedDate)) : '',
+        selectedMonth: sanitizeMonth(d.selectedMonth),
+        isGrantedAdmin,
+        isEffectiveAdmin,
+        createdAt: toIsoTimestamp(d.createdAt),
+        lastLoginAt: toIsoTimestamp(d.lastLoginAt),
+        updatedAt: toIsoTimestamp(d.updatedAt),
+      } as ManagedUserRecord;
+    })
+    .sort((a, b) => {
+      const aTime = a.lastLoginAt || a.updatedAt || a.createdAt || '';
+      const bTime = b.lastLoginAt || b.updatedAt || b.createdAt || '';
+      return bTime.localeCompare(aTime);
+    });
+}
+
+export async function cloudAdminUpdateUser(
+  targetUid: string,
+  updates: {
+    displayName?: string;
+    status?: UserAccountStatus;
+    adminMemo?: string;
+    joinedDate?: string;
+  }
+): Promise<void> {
+  const safeUid = sanitizeId(targetUid, 'user');
+  const path = `users/${safeUid}`;
+  const payload: Record<string, unknown> = {
+    updatedAt: serverTimestamp(),
+  };
+  if (updates.displayName !== undefined) {
+    payload.displayName = clampStr(updates.displayName, 120);
+  }
+  if (updates.status !== undefined) {
+    payload.status = updates.status === 'suspended' ? 'suspended' : 'active';
+  }
+  if (updates.adminMemo !== undefined) {
+    payload.adminMemo = clampStr(updates.adminMemo, 300);
+  }
+  if (updates.joinedDate !== undefined) {
+    payload.joinedDate = sanitizeOptionalDate(updates.joinedDate.trim());
+  }
+  try {
+    await updateDoc(doc(db, 'users', safeUid), payload);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function cloudAdminSetAdminGrant(
+  targetUser: { uid: string; email: string; displayName: string },
+  grantedByUid: string,
+  grant: boolean
+): Promise<void> {
+  const safeUid = sanitizeId(targetUser.uid, 'user');
+  const path = `admins/${safeUid}`;
+  try {
+    if (grant) {
+      await setDoc(doc(db, 'admins', safeUid), {
+        uid: safeUid,
+        email: clampStr(targetUser.email, 200),
+        displayName: clampStr(targetUser.displayName, 120),
+        grantedBy: sanitizeId(grantedByUid, 'admin'),
+        createdAt: serverTimestamp(),
+      });
+    } else {
+      await deleteDoc(doc(db, 'admins', safeUid));
+    }
+  } catch (error) {
+    handleFirestoreError(error, grant ? OperationType.CREATE : OperationType.DELETE, path);
+  }
+}
+
+export async function cloudAdminDeleteUserProfile(targetUid: string): Promise<void> {
+  const safeUid = sanitizeId(targetUid, 'user');
+  const path = `users/${safeUid}`;
+  try {
+    await deleteDoc(doc(db, 'users', safeUid));
+    // Also clean up any admin grant document if it exists
+    const adminRef = doc(db, 'admins', safeUid);
+    const adminSnap = await getDoc(adminRef);
+    if (adminSnap.exists()) {
+      await deleteDoc(adminRef);
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
 }

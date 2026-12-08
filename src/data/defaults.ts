@@ -2,6 +2,7 @@ import {
   AccountCategory,
   BibleVerse,
   BudgetAdjustmentItem,
+  CardUsageEntry,
   DebtItem,
   LedgerEntry,
   MajorGroupKey,
@@ -506,6 +507,22 @@ export const SAMPLE_ADJUSTMENTS: BudgetAdjustmentItem[] = [
   },
 ];
 
+export const SAMPLE_CARD_USAGES: CardUsageEntry[] = [
+  { id: 'card-1', month: '2026-06', date: '2026-06-25', cardName: '국민카드', cardType: '신용카드', category: '월 청구 총액', description: '6월 국민카드 생활/고정 청구액', amount: 890000, memo: '통신·관리비 포함' },
+  { id: 'card-2', month: '2026-06', date: '2026-06-25', cardName: '신한카드', cardType: '신용카드', category: '월 청구 총액', description: '6월 신한카드 마트·외식 사용분', amount: 420000 },
+  { id: 'card-3', month: '2026-07', date: '2026-07-25', cardName: '국민카드', cardType: '신용카드', category: '월 청구 총액', description: '7월 국민카드 월 사용액', amount: 940000 },
+  { id: 'card-4', month: '2026-07', date: '2026-07-25', cardName: '신한카드', cardType: '신용카드', category: '월 청구 총액', description: '7월 신한카드 여름 휴가·식비', amount: 510000 },
+  { id: 'card-5', month: '2026-08', date: '2026-08-25', cardName: '국민카드', cardType: '신용카드', category: '월 청구 총액', description: '8월 국민카드 월 사용액', amount: 860000 },
+  { id: 'card-6', month: '2026-08', date: '2026-08-25', cardName: '신한카드', cardType: '신용카드', category: '월 청구 총액', description: '8월 신한카드 월 사용액', amount: 390000 },
+  { id: 'card-7', month: '2026-09', date: '2026-09-25', cardName: '국민카드', cardType: '신용카드', category: '월 청구 총액', description: '9월 국민카드 명절·생활 사용분', amount: 1050000 },
+  { id: 'card-8', month: '2026-09', date: '2026-09-25', cardName: '신한카드', cardType: '신용카드', category: '월 청구 총액', description: '9월 신한카드 월 사용액', amount: 440000 },
+  { id: 'card-9', month: '2026-10', date: '2026-10-25', cardName: '국민카드', cardType: '신용카드', category: '월 청구 총액', description: '10월 국민카드 월 사용액', amount: 820000 },
+  { id: 'card-10', month: '2026-10', date: '2026-10-25', cardName: '신한카드', cardType: '신용카드', category: '월 청구 총액', description: '10월 신한카드 월 사용액', amount: 360000 },
+  { id: 'card-11', month: '2026-11', date: '2026-11-12', cardName: '국민카드', cardType: '신용카드', category: '식비/외식', description: '주간 마트 장보기 및 생필품', amount: 410000 },
+  { id: 'card-12', month: '2026-11', date: '2026-11-18', cardName: '국민카드', cardType: '신용카드', category: '구독/통신', description: '통신비·인터넷·공과금 자동결제', amount: 340000 },
+  { id: 'card-13', month: '2026-11', date: '2026-11-22', cardName: '신한카드', cardType: '신용카드', category: '교통/주유', description: '주유 및 대중교통 정산', amount: 265000 },
+];
+
 export function createSampleState(): StewardshipAppState {
   return {
     selectedMonth: '2026-11',
@@ -516,6 +533,7 @@ export function createSampleState(): StewardshipAppState {
     },
     adjustments: SAMPLE_ADJUSTMENTS,
     debts: SAMPLE_DEBTS,
+    cardUsages: SAMPLE_CARD_USAGES,
     snowballExtraMonthly: 250000,
     snowballMode: 'snowball',
     moneyMap: DEFAULT_MONEY_MAP,
@@ -545,6 +563,7 @@ export function createEmptyState(startMonth?: string): StewardshipAppState {
     },
     adjustments: [],
     debts: [],
+    cardUsages: [],
     snowballExtraMonthly: 0,
     snowballMode: 'snowball',
     moneyMap: DEFAULT_MONEY_MAP.map((dest) => ({

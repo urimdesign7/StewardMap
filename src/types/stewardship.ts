@@ -14,10 +14,12 @@ export type TabKey =
   | 'ledger'
   | 'budget'
   | 'debt'
+  | 'cards'
   | 'ownership'
   | 'pledge'
   | 'scripture'
-  | 'proposal';
+  | 'proposal'
+  | 'users';
 
 export interface AccountCategory {
   id: string;
@@ -138,6 +140,20 @@ export interface VerseMemo {
   note: string;
 }
 
+export type CardType = '신용카드' | '체크카드';
+
+export interface CardUsageEntry {
+  id: string;
+  month: string; // YYYY-MM (집계 기준 월)
+  date: string; // YYYY-MM-DD (사용일 또는 결제일)
+  cardName: string; // 카드명 (예: 국민카드, 신한카드)
+  cardType: CardType; // 신용카드 | 체크카드
+  category: string; // 사용 구분 (예: 월 청구 총액, 식비/외식 등)
+  description: string; // 내용/적요
+  amount: number; // 사용 금액 (원)
+  memo?: string;
+}
+
 export interface StewardshipAppState {
   selectedMonth: string; // YYYY-MM
   accounts: AccountCategory[];
@@ -146,10 +162,31 @@ export interface StewardshipAppState {
   budgets: Record<string, Record<string, number>>;
   adjustments: BudgetAdjustmentItem[];
   debts: DebtItem[];
+  cardUsages: CardUsageEntry[];
   snowballExtraMonthly: number;
   snowballMode: 'snowball' | 'avalanche' | 'manual';
   moneyMap: MoneyMapDestination[];
   ownershipDeed: OwnershipDeedState;
   stewardshipPledge: StewardshipPledgeState;
   verseMemos: Record<string, VerseMemo>;
+}
+
+export type UserAccountStatus = 'active' | 'suspended';
+export type UserAuthProvider = 'google' | 'password';
+
+export interface ManagedUserRecord {
+  uid: string;
+  displayName: string;
+  email: string;
+  photoURL: string;
+  authProvider: UserAuthProvider;
+  status: UserAccountStatus;
+  adminMemo: string;
+  joinedDate: string;
+  selectedMonth: string;
+  isGrantedAdmin: boolean;
+  isEffectiveAdmin: boolean;
+  createdAt: string | null;
+  lastLoginAt: string | null;
+  updatedAt: string | null;
 }

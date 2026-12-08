@@ -1,12 +1,24 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { onAuthStateChanged, signInWithPopup, signOut, User } from 'firebase/auth';
+import {
+  createUserWithEmailAndPassword,
+  onAuthStateChanged,
+  sendEmailVerification,
+  sendPasswordResetEmail,
+  signInWithEmailAndPassword,
+  signInWithPopup,
+  signOut,
+  updateProfile,
+  User,
+} from 'firebase/auth';
 import {
   AlertTriangle,
+  Ban,
   BookOpen,
   Calculator,
   Calendar,
   ChevronDown,
   Compass,
+  CreditCard,
   Download,
   FileSignature,
   LayoutDashboard,
@@ -23,12 +35,15 @@ import {
   Snowflake,
   Trash2,
   Upload,
+  Users,
   X,
 } from 'lucide-react';
 import { BudgetView } from './components/BudgetView';
 import { CalculatorModal } from './components/CalculatorModal';
+import { CardUsageView } from './components/CardUsageView';
 import { DashboardView } from './components/DashboardView';
 import { DebtSnowballView } from './components/DebtSnowballView';
+import { EmailVerificationView } from './components/EmailVerificationView';
 import { LedgerView } from './components/LedgerView';
 import { LoginView } from './components/LoginView';
 import { MoneyMapView } from './components/MoneyMapView';
@@ -37,15 +52,19 @@ import { PledgeView } from './components/PledgeView';
 import { ProposalPptView } from './components/ProposalPptView';
 import { PWAInstallButton } from './components/PWAInstallButton';
 import { ScriptureView } from './components/ScriptureView';
+import { UserManagementView } from './components/UserManagementView';
 import { createEmptyState, createSampleState } from './data/defaults';
 import { auth, googleProvider } from './firebase';
 import {
   cloudAddAccount,
   cloudAddAdjustment,
+  cloudAddCardUsage,
   cloudAddDebt,
   cloudAddEntry,
+  cloudCheckAdminGrant,
   cloudDeleteAccountCascade,
   cloudDeleteAdjustment,
+  cloudDeleteCardUsage,
   cloudDeleteDebt,
   cloudDeleteEntry,
   cloudRecordDebtPayment,
@@ -56,6 +75,7 @@ import {
   cloudSaveVerseMemo,
   cloudToggleAdjustmentApply,
   cloudUpdateAccount,
+  cloudUpdateCardUsage,
   cloudUpdateDebt,
   cloudUpdateEntry,
   cloudUpdateProfileSettings,
@@ -66,6 +86,7 @@ import {
 import {
   AccountCategory,
   BudgetAdjustmentItem,
+  CardUsageEntry,
   DebtItem,
   LedgerEntry,
   MoneyMapDestination,
@@ -73,26 +94,55 @@ import {
   StewardshipAppState,
   StewardshipPledgeState,
   TabKey,
+  UserAccountStatus,
   VerseMemo,
 } from './types/stewardship';
 import { formatYM } from './utils/finance';
 
+type NavGroupKey =
+  | '재정 관리'
+  | '별도 카드 관리'
+  | '청지기 결단 및 말씀'
+  | '제안서 및 산출물'
+  | '관리자 메뉴';
+
+const NAV_GROUPS: NavGroupKey[] = [
+  '재정 관리',
+  '별도 카드 관리',
+  '청지기 결단 및 말씀',
+  '관리자 메뉴',
+  '제안서 및 산출물',
+];
+
 const NAV_ITEMS: {
   key: TabKey;
   label: string;
-  group: '재정 관리' | '청지기 결단 및 말씀' | '제안서 및 산출물';
+  group: NavGroupKey;
   icon: React.ComponentType<{ className?: string }>;
+  adminOnly?: boolean;
 }[] = [
   { key: 'dashboard', label: '청지기 재정 현황', group: '재정 관리', icon: LayoutDashboard },
   { key: 'moneymap', label: '캠퍼스 머니맵 관리', group: '재정 관리', icon: Compass },
   { key: 'ledger', label: '30일 가계부 · 계정과목', group: '재정 관리', icon: ReceiptText },
   { key: 'budget', label: '월간 예산 · 조정 리스트', group: '재정 관리', icon: PiggyBank },
   { key: 'debt', label: '부채목록 · 눈덩이 전략', group: '재정 관리', icon: Snowflake },
+  { key: 'cards', label: '카드 사용현황 · 월별 추이', group: '별도 카드 관리', icon: CreditCard },
   { key: 'ownership', label: '소유권 양도서', group: '청지기 결단 및 말씀', icon: FileSignature },
   { key: 'pledge', label: '청지기 서약서', group: '청지기 결단 및 말씀', icon: ScrollText },
   { key: 'scripture', label: '재정관련 말씀', group: '청지기 결단 및 말씀', icon: BookOpen },
-  { key: 'proposal', label: '개발 제안서 PPT', group: '제안서 및 산출물', icon: Presentation },
+  { key: 'users', label: '사용자 관리', group: '관리자 메뉴', icon: Users, adminOnly: true },
+  { key: 'proposal', label: '개발 제안서 PPT', group: '제안서 및 산출물', icon: Presentation, adminOnly: true },
 ];
+
+function isUrimdayEmail(email: string | null | undefined): boolean {
+  const normalized = (email || '').trim().toLowerCase();
+  const [localPart = '', domain = ''] = normalized.split('@');
+  return localPart === 'urimday' || domain === 'urimday' || domain.startsWith('urimday.');
+}
+
+function isGoogleAdminUser(firebaseUser: User): boolean {
+  return firebaseUser.providerData.some((provider) => provider.providerId === 'google.com');
+}
 
 function getKoreanAuthErrorMessage(err: unknown): string {
   const code = (err as { code?: string })?.code ?? '';
@@ -108,17 +158,48 @@ function getKoreanAuthErrorMessage(err: unknown): string {
   if (code === 'auth/unauthorized-domain') {
     return '현재 도메인이 인증 허용 목록에 등록되어 있지 않습니다.';
   }
+  if (code === 'auth/operation-not-allowed') {
+    return 'Firebase 콘솔에서 이메일/비밀번호 로그인 기능이 아직 활성화되지 않았습니다. 관리자(Firebase 콘솔 > Authentication > Sign-in method)에서 이메일/비밀번호 공급업체를 활성화해 주세요.';
+  }
+  if (code === 'auth/email-already-in-use') {
+    return '이미 가입된 이메일 주소입니다. 이메일 로그인을 이용하거나 비밀번호 찾기를 진행해 주세요.';
+  }
+  if (code === 'auth/invalid-email') {
+    return '올바른 이메일 주소 형식이 아닙니다.';
+  }
+  if (code === 'auth/weak-password') {
+    return '비밀번호는 6자 이상으로 설정해 주세요.';
+  }
+  if (
+    code === 'auth/invalid-credential' ||
+    code === 'auth/user-not-found' ||
+    code === 'auth/wrong-password'
+  ) {
+    return '이메일 또는 비밀번호가 올바르지 않습니다.';
+  }
+  if (code === 'auth/user-disabled') {
+    return '비활성화된 계정입니다. 관리자에게 문의해 주세요.';
+  }
+  if (code === 'auth/too-many-requests') {
+    return '요청이 너무 많습니다. 잠시 후 다시 시도해 주세요.';
+  }
   if (code === 'auth/network-request-failed') {
     return '네트워크 연결을 확인한 뒤 다시 시도해 주세요.';
   }
-  return '로그인 처리 중 오류가 발생했습니다. 잠시 후 다시 시도해 주세요.';
+  return '인증 처리 중 오류가 발생했습니다. 잠시 후 다시 시도해 주세요.';
 }
 
 export default function App() {
   const [authReady, setAuthReady] = useState(false);
   const [user, setUser] = useState<User | null>(null);
+  const [isEmailVerified, setIsEmailVerified] = useState(false);
+  const [isGrantedAdmin, setIsGrantedAdmin] = useState(false);
+  const [accountStatus, setAccountStatus] = useState<UserAccountStatus>('active');
   const [isSigningIn, setIsSigningIn] = useState(false);
+  const [isCheckingVerification, setIsCheckingVerification] = useState(false);
+  const [isResendingVerification, setIsResendingVerification] = useState(false);
   const [authError, setAuthError] = useState<string | null>(null);
+  const [authNotice, setAuthNotice] = useState<string | null>(null);
   const [cloudLoading, setCloudLoading] = useState(false);
   const [fatalError, setFatalError] = useState<Error | null>(null);
   const [avatarError, setAvatarError] = useState(false);
@@ -169,19 +250,22 @@ export default function App() {
     const unsubscribeAuth = onAuthStateChanged(auth, (firebaseUser) => {
       clearPendingDebounces();
       setUser(firebaseUser);
+      setIsEmailVerified(Boolean(firebaseUser?.emailVerified));
       setAuthReady(true);
       if (firebaseUser) {
         setAuthError(null);
       } else {
+        setIsGrantedAdmin(false);
+        setAccountStatus('active');
         setState(createEmptyState());
       }
     });
     return () => unsubscribeAuth();
   }, []);
 
-  // Firestore real-time cloud subscription (exclusive data source)
+  // Firestore real-time cloud subscription (exclusive data source, verified users only)
   useEffect(() => {
-    if (!user) {
+    if (!user || !isEmailVerified) {
       setCloudLoading(false);
       return;
     }
@@ -194,6 +278,9 @@ export default function App() {
       try {
         await ensureUserCloudInitialized(user, createSampleState());
         if (cancelled) return;
+        const grantedAdmin = await cloudCheckAdminGrant(user.uid).catch(() => false);
+        if (cancelled) return;
+        setIsGrantedAdmin(grantedAdmin);
         unsubscribeLedger = subscribeUserLedger(
           user.uid,
           (nextState) => {
@@ -207,6 +294,9 @@ export default function App() {
               setCloudLoading(false);
               setFatalError(err);
             }
+          },
+          (meta) => {
+            if (!cancelled) setAccountStatus(meta.status);
           }
         );
       } catch (err) {
@@ -222,7 +312,7 @@ export default function App() {
       clearPendingDebounces();
       if (unsubscribeLedger) unsubscribeLedger();
     };
-  }, [user]);
+  }, [user, isEmailVerified]);
 
   const showToast = (msg: string) => {
     setToastMessage(msg);
@@ -250,9 +340,10 @@ export default function App() {
   const handleGoogleLogin = async () => {
     setIsSigningIn(true);
     setAuthError(null);
+    setAuthNotice(null);
     try {
       await signInWithPopup(auth, googleProvider);
-      showToast('Google 계정으로 로그인되었습니다.');
+      showToast('관리자(Google) 계정으로 로그인되었습니다.');
     } catch (err) {
       setAuthError(getKoreanAuthErrorMessage(err));
     } finally {
@@ -260,11 +351,109 @@ export default function App() {
     }
   };
 
+  const handleEmailSignIn = async (email: string, password: string) => {
+    setIsSigningIn(true);
+    setAuthError(null);
+    setAuthNotice(null);
+    try {
+      const cred = await signInWithEmailAndPassword(auth, email, password);
+      setIsEmailVerified(Boolean(cred.user.emailVerified));
+      if (cred.user.emailVerified) {
+        showToast('이메일 계정으로 로그인되었습니다.');
+      }
+    } catch (err) {
+      setAuthError(getKoreanAuthErrorMessage(err));
+    } finally {
+      setIsSigningIn(false);
+    }
+  };
+
+  const handleEmailSignUp = async (name: string, email: string, password: string) => {
+    setIsSigningIn(true);
+    setAuthError(null);
+    setAuthNotice(null);
+    try {
+      const cred = await createUserWithEmailAndPassword(auth, email, password);
+      if (name.trim()) {
+        await updateProfile(cred.user, { displayName: name.trim() });
+      }
+      await sendEmailVerification(cred.user);
+      setUser(auth.currentUser);
+      setIsEmailVerified(Boolean(cred.user.emailVerified));
+      setAuthNotice('인증 메일을 발송했습니다. 메일함에서 인증 링크를 클릭해 주세요.');
+    } catch (err) {
+      setAuthError(getKoreanAuthErrorMessage(err));
+    } finally {
+      setIsSigningIn(false);
+    }
+  };
+
+  const handlePasswordReset = async (email: string): Promise<boolean> => {
+    setIsSigningIn(true);
+    setAuthError(null);
+    setAuthNotice(null);
+    try {
+      await sendPasswordResetEmail(auth, email);
+      setAuthNotice(
+        `${email} 주소로 비밀번호 재설정 메일을 발송했습니다. 메일함(스팸함 포함)을 확인해 주세요.`
+      );
+      return true;
+    } catch (err) {
+      setAuthError(getKoreanAuthErrorMessage(err));
+      return false;
+    } finally {
+      setIsSigningIn(false);
+    }
+  };
+
+  const handleCheckEmailVerified = async () => {
+    if (!auth.currentUser) return;
+    setIsCheckingVerification(true);
+    setAuthError(null);
+    setAuthNotice(null);
+    try {
+      await auth.currentUser.reload();
+      await auth.currentUser.getIdToken(true);
+      const verified = Boolean(auth.currentUser.emailVerified);
+      setUser(auth.currentUser);
+      setIsEmailVerified(verified);
+      if (verified) {
+        showToast('이메일 인증이 완료되었습니다. 청지기 가계부를 시작합니다.');
+      } else {
+        setAuthError(
+          '아직 이메일 인증이 확인되지 않았습니다. 메일함(스팸함 포함)에서 인증 링크를 클릭한 뒤 다시 확인해 주세요.'
+        );
+      }
+    } catch (err) {
+      setAuthError(getKoreanAuthErrorMessage(err));
+    } finally {
+      setIsCheckingVerification(false);
+    }
+  };
+
+  const handleResendVerification = async () => {
+    if (!auth.currentUser) return;
+    setIsResendingVerification(true);
+    setAuthError(null);
+    setAuthNotice(null);
+    try {
+      await sendEmailVerification(auth.currentUser);
+      setAuthNotice('인증 메일을 다시 발송했습니다. 잠시 후 메일함을 확인해 주세요.');
+    } catch (err) {
+      setAuthError(getKoreanAuthErrorMessage(err));
+    } finally {
+      setIsResendingVerification(false);
+    }
+  };
+
   const handleLogout = async () => {
     clearPendingDebounces();
     setMobileMenuOpen(false);
+    setAuthError(null);
+    setAuthNotice(null);
     try {
       await signOut(auth);
+      setIsEmailVerified(false);
       setState(createEmptyState());
       setActiveTab('dashboard');
       showToast('로그아웃되었습니다.');
@@ -304,8 +493,33 @@ export default function App() {
     return (
       <LoginView
         onGoogleLogin={handleGoogleLogin}
+        onEmailSignIn={handleEmailSignIn}
+        onEmailSignUp={handleEmailSignUp}
+        onPasswordReset={handlePasswordReset}
         isSigningIn={isSigningIn}
         errorMessage={authError}
+        noticeMessage={authNotice}
+        onClearMessages={() => {
+          setAuthError(null);
+          setAuthNotice(null);
+        }}
+      />
+    );
+  }
+
+  // Email verification gate (required by Firestore security rules for full identical permissions)
+  if (!isEmailVerified) {
+    return (
+      <EmailVerificationView
+        userEmail={user.email || ''}
+        userName={user.displayName}
+        isChecking={isCheckingVerification}
+        isResending={isResendingVerification}
+        noticeMessage={authNotice}
+        errorMessage={authError}
+        onCheckVerified={handleCheckEmailVerified}
+        onResendEmail={handleResendVerification}
+        onLogout={handleLogout}
       />
     );
   }
@@ -319,6 +533,39 @@ export default function App() {
           {user.displayName ? `${user.displayName}님의` : '내'} 청지기 가계부를 불러오는 중입니다...
         </p>
         <p className="text-xs text-slate-500">Firebase Firestore 데이터베이스와 실시간 동기화를 준비하고 있습니다.</p>
+      </div>
+    );
+  }
+
+  const isAdminAccount =
+    isGoogleAdminUser(user) ||
+    (user.email || '').trim().toLowerCase() === 'urimdesign7@gmail.com' ||
+    isGrantedAdmin;
+
+  // Suspended account gate (admins cannot be locked out of their own console)
+  if (accountStatus === 'suspended' && !isAdminAccount) {
+    return (
+      <div className="min-h-screen bg-slate-50 flex flex-col items-center justify-center p-6">
+        <div className="w-full max-w-md bg-white border border-slate-200 rounded-2xl p-8 space-y-5 text-center">
+          <div className="w-12 h-12 rounded-xl bg-red-50 border border-red-200 text-red-700 flex items-center justify-center mx-auto">
+            <Ban className="w-6 h-6" />
+          </div>
+          <div className="space-y-1.5">
+            <h1 className="text-lg font-bold text-slate-900">이용이 중지된 계정입니다</h1>
+            <p className="text-sm text-slate-600 leading-relaxed">
+              관리자에 의해 <span className="font-semibold text-slate-900">{user.email}</span> 계정의
+              서비스 이용이 일시 중지되었습니다. 이용 재개가 필요하시면 관리자에게 문의해 주세요.
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={handleLogout}
+            className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 bg-slate-900 text-white text-sm font-semibold rounded-lg hover:bg-slate-800 transition-colors cursor-pointer"
+          >
+            <LogOut className="w-4 h-4" />
+            <span>로그아웃</span>
+          </button>
+        </div>
       </div>
     );
   }
@@ -481,6 +728,22 @@ export default function App() {
     runCloud(() => cloudUpdateProfileSettings(uid, { snowballMode: mode }));
   };
 
+  // Standalone Card Usage handlers (strictly excluded from main ledger totals)
+  const handleAddCardUsage = (item: Omit<CardUsageEntry, 'id'>) => {
+    runCloud(() => cloudAddCardUsage(uid, item));
+    showToast('카드 사용 내역이 저장되었습니다. (전체 재정 합계 미포함)');
+  };
+
+  const handleUpdateCardUsage = (item: CardUsageEntry) => {
+    runCloud(() => cloudUpdateCardUsage(uid, item));
+    showToast('카드 사용 내역을 수정했습니다.');
+  };
+
+  const handleDeleteCardUsage = (id: string) => {
+    runCloud(() => cloudDeleteCardUsage(uid, id));
+    showToast('카드 사용 내역을 삭제했습니다.');
+  };
+
   // Money Map, Deed, Pledge, Scripture handlers (Firestore only)
   const handleUpdateMoneyMap = (moneyMap: MoneyMapDestination[]) => {
     setState((prev) => ({ ...prev, moneyMap }));
@@ -566,7 +829,10 @@ export default function App() {
     );
   };
 
+  const canRestoreSampleData = isUrimdayEmail(user.email);
+
   const executeSampleRestore = () => {
+    if (!canRestoreSampleData) return;
     clearPendingDebounces();
     const sample = createSampleState();
     runCloud(() => cloudReplaceAllUserData(uid, sample));
@@ -574,7 +840,16 @@ export default function App() {
     showToast('예시 데이터로 Firestore가 복원되었습니다.');
   };
 
-  const currentNavMeta = NAV_ITEMS.find((n) => n.key === activeTab)!;
+  const visibleNavItems = NAV_ITEMS.filter((item) => !item.adminOnly || isAdminAccount);
+  const visibleGroups = NAV_GROUPS.filter((groupName) =>
+    visibleNavItems.some((item) => item.group === groupName)
+  );
+  const effectiveActiveTab: TabKey =
+    (activeTab === 'users' || activeTab === 'proposal') && !isAdminAccount
+      ? 'dashboard'
+      : activeTab;
+  const currentNavMeta =
+    visibleNavItems.find((n) => n.key === effectiveActiveTab) || visibleNavItems[0];
   const userInitial = (user.displayName || user.email || '청').trim().charAt(0).toUpperCase();
 
   return (
@@ -608,7 +883,7 @@ export default function App() {
         </div>
 
         <nav className="flex-1 px-3 py-5 space-y-5 overflow-y-auto">
-          {(['재정 관리', '청지기 결단 및 말씀', '제안서 및 산출물'] as const).map((groupName) => {
+          {visibleGroups.map((groupName) => {
             const isGroupCollapsed = Boolean(collapsedGroups[groupName]);
             return (
               <div key={groupName} className="space-y-1">
@@ -628,29 +903,31 @@ export default function App() {
                   />
                 </button>
                 {!isGroupCollapsed &&
-                  NAV_ITEMS.filter((i) => i.group === groupName).map((item) => {
-                    const Icon = item.icon;
-                    const isActive = activeTab === item.key;
-                    return (
-                      <button
-                        key={item.key}
-                        type="button"
-                        onClick={() => handleNavigate(item.key)}
-                        className={`w-full flex items-center gap-2.5 px-3 py-2 rounded-lg text-sm font-medium transition-colors whitespace-nowrap cursor-pointer ${
-                          isActive
-                            ? 'bg-emerald-50 text-emerald-800 font-semibold'
-                            : 'text-slate-600 hover:bg-slate-50 hover:text-slate-900'
-                        }`}
-                      >
-                        <Icon
-                          className={`w-4 h-4 shrink-0 ${
-                            isActive ? 'text-emerald-700' : 'text-slate-400'
+                  visibleNavItems
+                    .filter((i) => i.group === groupName)
+                    .map((item) => {
+                      const Icon = item.icon;
+                      const isActive = effectiveActiveTab === item.key;
+                      return (
+                        <button
+                          key={item.key}
+                          type="button"
+                          onClick={() => handleNavigate(item.key)}
+                          className={`w-full flex items-center gap-2.5 px-3 py-2 rounded-lg text-sm font-medium transition-colors whitespace-nowrap cursor-pointer ${
+                            isActive
+                              ? 'bg-emerald-50 text-emerald-800 font-semibold'
+                              : 'text-slate-600 hover:bg-slate-50 hover:text-slate-900'
                           }`}
-                        />
-                        <span className="truncate">{item.label}</span>
-                      </button>
-                    );
-                  })}
+                        >
+                          <Icon
+                            className={`w-4 h-4 shrink-0 ${
+                              isActive ? 'text-emerald-700' : 'text-slate-400'
+                            }`}
+                          />
+                          <span className="truncate">{item.label}</span>
+                        </button>
+                      );
+                    })}
               </div>
             );
           })}
@@ -676,6 +953,9 @@ export default function App() {
               <div className="min-w-0">
                 <p className="text-xs font-semibold text-slate-900 truncate">
                   {user.displayName || '청지기 사용자'}
+                  <span className="ml-1.5 text-[10px] font-medium text-emerald-700">
+                    {isAdminAccount ? '관리자' : '회원'}
+                  </span>
                 </p>
                 <p className="text-[11px] text-slate-500 truncate">{user.email || ''}</p>
               </div>
@@ -719,16 +999,34 @@ export default function App() {
               className="hidden"
             />
 
-            <button
-              type="button"
-              onClick={openInitialSetup}
-              className="w-full inline-flex items-center justify-center gap-1.5 px-3 py-2 text-xs font-semibold bg-white border border-red-200 text-red-700 rounded-md hover:bg-red-50 transition-colors cursor-pointer"
-            >
-              <Trash2 className="w-3.5 h-3.5" />
-              초기세팅 (전체 삭제)
-            </button>
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                onClick={openInitialSetup}
+                className="flex-1 inline-flex items-center justify-center gap-1.5 px-3 py-2 text-xs font-semibold bg-white border border-red-200 text-red-700 rounded-md hover:bg-red-50 transition-colors whitespace-nowrap cursor-pointer"
+              >
+                <Trash2 className="w-3.5 h-3.5 shrink-0" />
+                <span>초기세팅 (전체 삭제)</span>
+              </button>
 
-            {pendingSampleRestore ? (
+              {canRestoreSampleData && (
+                <button
+                  type="button"
+                  onClick={() => setPendingSampleRestore((prev) => !prev)}
+                  title="예시 데이터 복원"
+                  aria-label="예시 데이터 복원"
+                  className={`p-2 rounded-md border transition-colors shrink-0 cursor-pointer ${
+                    pendingSampleRestore
+                      ? 'bg-amber-50 border-amber-300 text-amber-800'
+                      : 'bg-white border-slate-200 text-slate-600 hover:bg-slate-100 hover:text-slate-900'
+                  }`}
+                >
+                  <RotateCcw className="w-3.5 h-3.5" />
+                </button>
+              )}
+            </div>
+
+            {canRestoreSampleData && pendingSampleRestore && (
               <div className="p-2.5 bg-white border border-amber-300 rounded-lg space-y-2 text-xs">
                 <p className="text-slate-700 font-medium">기본 예시 데이터로 되돌릴까요?</p>
                 <div className="flex items-center gap-1.5">
@@ -747,17 +1045,6 @@ export default function App() {
                     취소
                   </button>
                 </div>
-              </div>
-            ) : (
-              <div className="flex items-center justify-end text-[11px] text-slate-500 pt-0.5">
-                <button
-                  type="button"
-                  onClick={() => setPendingSampleRestore(true)}
-                  className="inline-flex items-center gap-1 hover:text-slate-900 cursor-pointer"
-                >
-                  <RotateCcw className="w-3 h-3" />
-                  예시 데이터 복원
-                </button>
               </div>
             )}
           </div>
@@ -783,9 +1070,9 @@ export default function App() {
               </button>
             </div>
             <nav className="flex-1 p-3 space-y-1 overflow-y-auto">
-              {NAV_ITEMS.map((item) => {
+              {visibleNavItems.map((item) => {
                 const Icon = item.icon;
-                const isActive = activeTab === item.key;
+                const isActive = effectiveActiveTab === item.key;
                 return (
                   <button
                     key={item.key}
@@ -822,6 +1109,9 @@ export default function App() {
                   <div className="min-w-0">
                     <p className="text-xs font-semibold text-slate-900 truncate">
                       {user.displayName || '청지기 사용자'}
+                      <span className="ml-1.5 text-[10px] font-medium text-emerald-700">
+                        {isAdminAccount ? '관리자' : '회원'}
+                      </span>
                     </p>
                     <p className="text-[11px] text-slate-500 truncate">{user.email || ''}</p>
                   </div>
@@ -913,37 +1203,6 @@ export default function App() {
 
             <button
               type="button"
-              onClick={openInitialSetup}
-              className="hidden md:inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium rounded-lg border border-red-200 bg-white text-red-700 hover:bg-red-50 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-            >
-              <Trash2 className="w-3.5 h-3.5" />
-              <span>초기세팅</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => handleNavigate('proposal')}
-              className={`hidden sm:inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium rounded-lg border transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                activeTab === 'proposal'
-                  ? 'bg-slate-900 text-white border-slate-900'
-                  : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-50'
-              }`}
-            >
-              <Presentation className="w-3.5 h-3.5" />
-              <span>제안서 PPT</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={handleLogout}
-              className="hidden sm:inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium rounded-lg border border-slate-300 bg-white text-slate-700 hover:bg-slate-50 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-            >
-              <LogOut className="w-3.5 h-3.5" />
-              <span>로그아웃</span>
-            </button>
-
-            <button
-              type="button"
               onClick={handleQuickAddEntry}
               className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-emerald-700 text-white text-xs font-semibold rounded-lg hover:bg-emerald-800 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
             >
@@ -961,13 +1220,22 @@ export default function App() {
               <span>계산기</span>
             </button>
 
+            <button
+              type="button"
+              onClick={handleLogout}
+              className="hidden sm:inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium rounded-lg border border-slate-300 bg-white text-slate-700 hover:bg-slate-50 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              <LogOut className="w-3.5 h-3.5" />
+              <span>로그아웃</span>
+            </button>
+
             <PWAInstallButton variant="header" />
           </div>
         </header>
 
         {/* Main Viewport */}
         <main className="flex-1 px-4 sm:px-8 py-6 sm:py-8 max-w-7xl w-full mx-auto">
-          {activeTab === 'dashboard' && (
+          {effectiveActiveTab === 'dashboard' && (
             <DashboardView
               state={state}
               onNavigate={handleNavigate}
@@ -1022,6 +1290,15 @@ export default function App() {
             />
           )}
 
+          {activeTab === 'cards' && (
+            <CardUsageView
+              state={state}
+              onAddCardUsage={handleAddCardUsage}
+              onUpdateCardUsage={handleUpdateCardUsage}
+              onDeleteCardUsage={handleDeleteCardUsage}
+            />
+          )}
+
           {activeTab === 'ownership' && (
             <OwnershipDeedView
               deed={state.ownershipDeed}
@@ -1043,11 +1320,15 @@ export default function App() {
             />
           )}
 
-          {activeTab === 'proposal' && (
+          {effectiveActiveTab === 'proposal' && isAdminAccount && (
             <ProposalPptView
               state={state}
               recordedDaysCount={recordedDaysCount}
             />
+          )}
+
+          {effectiveActiveTab === 'users' && isAdminAccount && (
+            <UserManagementView currentUserUid={uid} onNotify={showToast} />
           )}
         </main>
       </div>
@@ -1092,6 +1373,7 @@ export default function App() {
                   <li>· 월간 예산 편성 데이터: {budgetMonthCount}개월</li>
                   <li>· 예산 조정 리스트: {state.adjustments.length}건</li>
                   <li>· 개인 부채목록: {state.debts.length}건</li>
+                  <li>· 별도 카드 사용 내역: {(state.cardUsages || []).length}건</li>
                   <li>· 소유권 양도서 · 청지기 서약서 · 머니맵 체크 · 말씀 메모({memoCount}건)</li>
                 </ul>
               </div>

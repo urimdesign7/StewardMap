@@ -36,6 +36,14 @@ service cloud.firestore {
       return isVerified() && request.auth.uid == userId;
     }
 
+    function isAdmin() {
+      return isVerified() && (
+        request.auth.token.email == 'urimdesign7@gmail.com' ||
+        request.auth.token.firebase.sign_in_provider == 'google.com' ||
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+
     function hasUserProfile(userId) {
       return exists(/databases/$(database)/documents/users/$(userId)) &&
         get(/databases/$(database)/documents/users/$(userId)).data.uid == userId;
@@ -61,6 +69,10 @@ service cloud.firestore {
       return pm in ['계좌이체', '체크카드', '현금', '자동이체', '신용카드'];
     }
 
+    function isValidCardType(ct) {
+      return ct in ['신용카드', '체크카드'];
+    }
+
     function isValidPriority(p) {
       return p in ['높음', '보통', '낮음'];
     }
@@ -73,7 +85,27 @@ service cloud.firestore {
       return p in ['monthly', 'interest_only', 'whenever'];
     }
 
+    function isValidAuthProvider(p) {
+      return p in ['google', 'password'];
+    }
+
+    function isValidUserStatus(s) {
+      return s in ['active', 'suspended'];
+    }
+
     // Validation Blueprints (Anti-Update-Gap)
+    function isValidAdminGrant(data, adminId) {
+      return data.keys().hasAll(['uid', 'email', 'displayName', 'grantedBy', 'createdAt']) &&
+        data.keys().hasOnly(['uid', 'email', 'displayName', 'grantedBy', 'createdAt']) &&
+        isValidId(data.uid) &&
+        data.uid == adminId &&
+        data.email is string && data.email.size() <= 200 &&
+        data.displayName is string && data.displayName.size() <= 120 &&
+        isValidId(data.grantedBy) &&
+        data.grantedBy == request.auth.uid &&
+        data.createdAt is timestamp;
+    }
+
     function isValidUserProfile(data, userId) {
       return data.keys().hasAll([
           'uid', 'displayName', 'email', 'photoURL',
@@ -83,11 +115,12 @@ service cloud.firestore {
         data.keys().hasOnly([
           'uid', 'displayName', 'email', 'photoURL',
           'selectedMonth', 'snowballExtraMonthly', 'snowballMode',
+          'authProvider', 'status', 'adminMemo', 'joinedDate', 'lastLoginAt',
           'createdAt', 'updatedAt'
         ]) &&
         isValidId(data.uid) &&
         data.uid == userId &&
-        data.uid == request.auth.uid &&
+        (data.uid == request.auth.uid || isAdmin()) &&
         data.displayName is string && data.displayName.size() <= 120 &&
         data.email is string && data.email.size() <= 200 &&
         data.photoURL is string && data.photoURL.size() <= 500 &&
@@ -96,6 +129,11 @@ service cloud.firestore {
         data.snowballExtraMonthly >= 0 &&
         data.snowballExtraMonthly <= 1000000000 &&
         isValidSnowballMode(data.snowballMode) &&
+        (!('authProvider' in data) || isValidAuthProvider(data.authProvider)) &&
+        (!('status' in data) || isValidUserStatus(data.status)) &&
+        (!('adminMemo' in data) || (data.adminMemo is string && data.adminMemo.size() <= 300)) &&
+        (!('joinedDate' in data) || isValidOptionalDateStr(data.joinedDate)) &&
+        (!('lastLoginAt' in data) || data.lastLoginAt is timestamp) &&
         data.createdAt is timestamp &&
         data.updatedAt is timestamp;
     }
@@ -311,39 +349,96 @@ service cloud.firestore {
         data.updatedAt is timestamp;
     }
 
-    // 1. User Profile (PII strictly restricted to owner)
+    function isValidCardUsage(data, userId) {
+      return data.keys().hasAll([
+          'ownerId', 'month', 'date', 'cardName', 'cardType',
+          'category', 'description', 'amount', 'memo',
+          'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'ownerId', 'month', 'date', 'cardName', 'cardType',
+          'category', 'description', 'amount', 'memo',
+          'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.ownerId) &&
+        data.ownerId == userId &&
+        data.ownerId == request.auth.uid &&
+        isValidMonthStr(data.month) &&
+        isValidDateStr(data.date) &&
+        data.cardName is string && data.cardName.size() >= 1 && data.cardName.size() <= 60 &&
+        isValidCardType(data.cardType) &&
+        data.category is string && data.category.size() >= 1 && data.category.size() <= 40 &&
+        data.description is string && data.description.size() >= 1 && data.description.size() <= 160 &&
+        data.amount is number && data.amount >= 1 && data.amount <= 100000000000 &&
+        data.memo is string && data.memo.size() <= 300 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    // 0. Trusted Admin Grants (managed exclusively by verified administrators)
+    match /admins/{adminId} {
+      allow get: if (isOwner(adminId) || isAdmin()) && isValidId(adminId);
+      allow list: if isAdmin();
+      allow create: if isAdmin() &&
+        isValidId(adminId) &&
+        isValidAdminGrant(incoming(), adminId) &&
+        incoming().createdAt == request.time;
+      allow update: if false;
+      allow delete: if isAdmin() && isValidId(adminId);
+    }
+
+    // 1. User Profile (PII strictly restricted to owner or verified admin)
     match /users/{userId} {
-      allow get: if isOwner(userId) && isValidId(userId);
-      allow list: if false;
+      allow get: if (isOwner(userId) || isAdmin()) && isValidId(userId);
+      allow list: if isAdmin();
       allow create: if isVerifiedOwner(userId) &&
         isValidId(userId) &&
         isValidUserProfile(incoming(), userId) &&
+        incoming().uid == request.auth.uid &&
+        (!('status' in incoming()) || incoming().status == 'active') &&
+        (!('adminMemo' in incoming()) || incoming().adminMemo == '') &&
+        !('joinedDate' in incoming()) &&
         incoming().createdAt == request.time &&
-        incoming().updatedAt == request.time;
-      allow update: if isVerifiedOwner(userId) &&
+        incoming().updatedAt == request.time &&
+        (!('lastLoginAt' in incoming()) || incoming().lastLoginAt == request.time);
+      allow update: if isVerified() &&
         isValidId(userId) &&
         isValidUserProfile(incoming(), userId) &&
         incoming().uid == existing().uid &&
         incoming().createdAt == existing().createdAt &&
         incoming().updatedAt == request.time &&
         (
-          incoming().diff(existing()).affectedKeys().hasOnly([
-            'displayName', 'email', 'photoURL', 'updatedAt'
-          ]) ||
-          incoming().diff(existing()).affectedKeys().hasOnly([
-            'selectedMonth', 'updatedAt'
-          ]) ||
-          incoming().diff(existing()).affectedKeys().hasOnly([
-            'snowballExtraMonthly', 'updatedAt'
-          ]) ||
-          incoming().diff(existing()).affectedKeys().hasOnly([
-            'snowballMode', 'updatedAt'
-          ]) ||
-          incoming().diff(existing()).affectedKeys().hasOnly([
-            'selectedMonth', 'snowballExtraMonthly', 'snowballMode', 'updatedAt'
-          ])
+          (
+            isVerifiedOwner(userId) &&
+            (
+              (
+                incoming().diff(existing()).affectedKeys().hasOnly([
+                  'displayName', 'email', 'photoURL', 'authProvider', 'lastLoginAt', 'updatedAt'
+                ]) &&
+                (!('lastLoginAt' in incoming()) || incoming().lastLoginAt == request.time)
+              ) ||
+              incoming().diff(existing()).affectedKeys().hasOnly([
+                'selectedMonth', 'updatedAt'
+              ]) ||
+              incoming().diff(existing()).affectedKeys().hasOnly([
+                'snowballExtraMonthly', 'updatedAt'
+              ]) ||
+              incoming().diff(existing()).affectedKeys().hasOnly([
+                'snowballMode', 'updatedAt'
+              ]) ||
+              incoming().diff(existing()).affectedKeys().hasOnly([
+                'selectedMonth', 'snowballExtraMonthly', 'snowballMode', 'updatedAt'
+              ])
+            )
+          ) ||
+          (
+            isAdmin() &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'displayName', 'status', 'adminMemo', 'joinedDate', 'updatedAt'
+            ])
+          )
         );
-      allow delete: if isVerifiedOwner(userId) && isValidId(userId);
+      allow delete: if (isVerifiedOwner(userId) || isAdmin()) && isValidId(userId);
 
       // 2. Accounts Subcollection
       match /accounts/{accountId} {
@@ -569,6 +664,31 @@ service cloud.firestore {
           incoming().diff(existing()).affectedKeys().hasOnly(['bookmarked', 'note', 'updatedAt']) &&
           hasUserProfile(userId);
         allow delete: if isVerifiedOwner(userId) && isValidId(userId) && isValidId(verseId) && hasUserProfile(userId);
+      }
+
+      // 11. Standalone Card Usages Subcollection (excluded from main ledger totals)
+      match /cardUsages/{cardUsageId} {
+        allow get: if isOwner(userId) && isValidId(userId) && isValidId(cardUsageId) && hasUserProfile(userId);
+        allow list: if isOwner(userId) && existing().ownerId == request.auth.uid;
+        allow create: if isVerifiedOwner(userId) &&
+          isValidId(userId) &&
+          isValidId(cardUsageId) &&
+          isValidCardUsage(incoming(), userId) &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time &&
+          hasUserProfile(userId);
+        allow update: if isVerifiedOwner(userId) &&
+          isValidId(userId) &&
+          isValidId(cardUsageId) &&
+          isValidCardUsage(incoming(), userId) &&
+          incoming().ownerId == existing().ownerId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'month', 'date', 'cardName', 'cardType', 'category', 'description', 'amount', 'memo', 'updatedAt'
+          ]) &&
+          hasUserProfile(userId);
+        allow delete: if isVerifiedOwner(userId) && isValidId(userId) && isValidId(cardUsageId) && hasUserProfile(userId);
       }
     }
   }
