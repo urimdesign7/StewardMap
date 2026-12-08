@@ -93,6 +93,10 @@ service cloud.firestore {
       return s in ['active', 'suspended'];
     }
 
+    function isValidFeedbackStatus(s) {
+      return s in ['new', 'reviewed'];
+    }
+
     // Validation Blueprints (Anti-Update-Gap)
     function isValidAdminGrant(data, adminId) {
       return data.keys().hasAll(['uid', 'email', 'displayName', 'grantedBy', 'createdAt']) &&
@@ -375,6 +379,26 @@ service cloud.firestore {
         data.updatedAt is timestamp;
     }
 
+    function isValidUserFeedback(data) {
+      return data.keys().hasAll([
+          'ownerId', 'senderName', 'senderEmail', 'recipientEmail',
+          'message', 'status', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'ownerId', 'senderName', 'senderEmail', 'recipientEmail',
+          'message', 'status', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.ownerId) &&
+        (data.ownerId == request.auth.uid || isAdmin()) &&
+        data.senderName is string && data.senderName.size() <= 120 &&
+        data.senderEmail is string && data.senderEmail.size() <= 200 &&
+        data.recipientEmail is string && data.recipientEmail == 'urimdesign7@gmail.com' &&
+        data.message is string && data.message.size() >= 1 && data.message.size() <= 1500 &&
+        isValidFeedbackStatus(data.status) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
     // 0. Trusted Admin Grants (managed exclusively by verified administrators)
     match /admins/{adminId} {
       allow get: if (isOwner(adminId) || isAdmin()) && isValidId(adminId);
@@ -385,6 +409,32 @@ service cloud.firestore {
         incoming().createdAt == request.time;
       allow update: if false;
       allow delete: if isAdmin() && isValidId(adminId);
+    }
+
+    // 0.5. User Feedback Submissions (sent to urimdesign7@gmail.com)
+    match /feedbacks/{feedbackId} {
+      allow get: if (isAdmin() || (isSignedIn() && existing().ownerId == request.auth.uid)) && isValidId(feedbackId);
+      allow list: if isAdmin() || (isSignedIn() && existing().ownerId == request.auth.uid);
+      allow create: if isVerified() &&
+        isValidId(feedbackId) &&
+        isValidUserFeedback(incoming()) &&
+        incoming().ownerId == request.auth.uid &&
+        incoming().status == 'new' &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        hasUserProfile(request.auth.uid);
+      allow update: if isAdmin() &&
+        isValidId(feedbackId) &&
+        isValidUserFeedback(incoming()) &&
+        incoming().ownerId == existing().ownerId &&
+        incoming().senderName == existing().senderName &&
+        incoming().senderEmail == existing().senderEmail &&
+        incoming().recipientEmail == existing().recipientEmail &&
+        incoming().message == existing().message &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']);
+      allow delete: if isAdmin() && isValidId(feedbackId);
     }
 
     // 1. User Profile (PII strictly restricted to owner or verified admin)

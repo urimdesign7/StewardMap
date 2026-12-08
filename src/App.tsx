@@ -21,6 +21,7 @@ import {
   CreditCard,
   Download,
   FileSignature,
+  Heart,
   LayoutDashboard,
   LogOut,
   Menu,
@@ -32,6 +33,7 @@ import {
   ReceiptText,
   RotateCcw,
   ScrollText,
+  Send,
   Snowflake,
   Trash2,
   Upload,
@@ -73,6 +75,7 @@ import {
   cloudSaveOwnershipDeed,
   cloudSaveStewardshipPledge,
   cloudSaveVerseMemo,
+  cloudSubmitFeedback,
   cloudToggleAdjustmentApply,
   cloudUpdateAccount,
   cloudUpdateCardUsage,
@@ -81,6 +84,7 @@ import {
   cloudUpdateProfileSettings,
   cloudUpsertBudgetMonth,
   ensureUserCloudInitialized,
+  FEEDBACK_RECIPIENT_EMAIL,
   subscribeUserLedger,
 } from './services/stewardshipFirestore';
 import {
@@ -225,6 +229,11 @@ export default function App() {
     return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
   });
   const [toastMessage, setToastMessage] = useState<string | null>(null);
+  const [trialNoticeOpen, setTrialNoticeOpen] = useState(false);
+  const [feedbackMemo, setFeedbackMemo] = useState('');
+  const [isSendingFeedback, setIsSendingFeedback] = useState(false);
+  const [feedbackError, setFeedbackError] = useState<string | null>(null);
+  const [feedbackSubmitted, setFeedbackSubmitted] = useState(false);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const debounceTimersRef = useRef<Record<string, ReturnType<typeof setTimeout>>>({});
 
@@ -244,6 +253,19 @@ export default function App() {
   useEffect(() => {
     setAvatarError(false);
   }, [user?.photoURL]);
+
+  useEffect(() => {
+    if (!trialNoticeOpen) return;
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        setTrialNoticeOpen(false);
+      }
+    };
+    document.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [trialNoticeOpen]);
 
   // Firebase Authentication state listener
   useEffect(() => {
@@ -829,6 +851,39 @@ export default function App() {
     );
   };
 
+  const closeTrialNotice = () => {
+    setTrialNoticeOpen(false);
+    setFeedbackError(null);
+    setFeedbackSubmitted(false);
+  };
+
+  const handleSubmitFeedback = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const trimmed = feedbackMemo.trim();
+    if (!trimmed) {
+      setFeedbackError('피드백 메모를 입력해 주세요.');
+      return;
+    }
+    setIsSendingFeedback(true);
+    setFeedbackError(null);
+    try {
+      await cloudSubmitFeedback({
+        uid,
+        senderName: user.displayName || '',
+        senderEmail: user.email || '',
+        message: trimmed,
+      });
+
+      setFeedbackMemo('');
+      setFeedbackSubmitted(true);
+      showToast('피드백이 안전하게 접수되었습니다.');
+    } catch {
+      setFeedbackError('피드백을 저장하는 중 오류가 발생했습니다. 잠시 후 다시 시도해 주세요.');
+    } finally {
+      setIsSendingFeedback(false);
+    }
+  };
+
   const canRestoreSampleData = isUrimdayEmail(user.email);
 
   const executeSampleRestore = () => {
@@ -1186,6 +1241,17 @@ export default function App() {
           </div>
 
           <div className="flex items-center gap-2.5 shrink-0">
+            <button
+              type="button"
+              onClick={() => setTrialNoticeOpen(true)}
+              aria-label="시험 버전 안내문 보기"
+              title="시험 버전 안내문"
+              className="inline-flex items-center gap-1.5 px-2.5 py-2 text-xs font-semibold rounded-lg border border-rose-200 bg-rose-50/70 text-rose-700 hover:bg-rose-50 hover:border-rose-300 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              <Heart className="w-3.5 h-3.5 fill-rose-500 text-rose-500 shrink-0" />
+              <span>안내문</span>
+            </button>
+
             <div className="flex items-center gap-1.5 bg-slate-50 border border-slate-300 rounded-lg px-2.5 py-1.5">
               <Calendar className="w-3.5 h-3.5 text-slate-500 hidden sm:block" />
               <input
@@ -1426,6 +1492,123 @@ export default function App() {
           </div>
         );
       })()}
+
+      {/* Trial Version Notice & Feedback Modal */}
+      {trialNoticeOpen && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/50 no-print"
+          onClick={closeTrialNotice}
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="trial-notice-title"
+            onClick={(e) => e.stopPropagation()}
+            className="bg-white border border-slate-200 rounded-xl max-w-lg w-full max-h-[90vh] overflow-y-auto p-6 space-y-4 shadow-xl"
+          >
+            <div className="flex items-start justify-between gap-3">
+              <div className="flex items-center gap-3">
+                <div className="w-9 h-9 rounded-lg bg-rose-50 border border-rose-200 text-rose-500 flex items-center justify-center shrink-0">
+                  <Heart className="w-4 h-4 fill-rose-500 text-rose-500" />
+                </div>
+                <div>
+                  <h3 id="trial-notice-title" className="text-base font-bold text-slate-900">
+                    안내문
+                  </h3>
+                  <p className="text-xs text-slate-500 mt-0.5">10일간 시험 Version 안내</p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={closeTrialNotice}
+                aria-label="안내문 닫기"
+                className="p-1 text-slate-400 hover:text-slate-700 rounded cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="bg-slate-50 border border-slate-200 rounded-lg p-4 space-y-3">
+              <p className="text-sm text-slate-700 leading-relaxed break-keep">
+                이 앱은 10일간 시험 Version으로 개발되었습니다. 사용해 보시면서 추가 요청사항이나
+                개선사항들을 Feedback해 주시면 감사하겠습니다. 좋은 피드백을 주신 분께는 정식제품
+                오픈시 한달 무료사용권을 드립니다~~
+              </p>
+              <hr className="border-slate-200" />
+              <p className="text-xs text-slate-700 leading-relaxed break-keep">
+                지금 보이시는 데이터는 예제 자료 입니다. 실제 사용해보시려면{' '}
+                <strong className="font-semibold text-red-700">초기세팅</strong> 버튼을 사용하여
+                초기화 후 사용하시기 바랍니다
+              </p>
+            </div>
+
+            <form onSubmit={handleSubmitFeedback} className="space-y-3">
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between gap-2">
+                  <label
+                    htmlFor="trial-feedback-memo"
+                    className="block text-xs font-semibold text-slate-700"
+                  >
+                    피드백 메모
+                  </label>
+                  <span className="text-[11px] text-slate-400 font-mono-num">
+                    수신: {FEEDBACK_RECIPIENT_EMAIL}
+                  </span>
+                </div>
+                <textarea
+                  id="trial-feedback-memo"
+                  rows={4}
+                  maxLength={1500}
+                  value={feedbackMemo}
+                  onChange={(e) => {
+                    setFeedbackMemo(e.target.value);
+                    if (feedbackError) setFeedbackError(null);
+                  }}
+                  placeholder="사용 중 불편한 점, 오류, 추가 요청사항 등을 자유롭게 작성해 주세요."
+                  className="w-full px-3 py-2.5 text-sm border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-600 focus:border-emerald-600 resize-none"
+                />
+                <p className="text-[11px] text-slate-400 text-right font-mono-num">
+                  {feedbackMemo.length} / 1500
+                </p>
+              </div>
+
+              {feedbackError && (
+                <p role="alert" className="text-xs font-medium text-red-700">
+                  {feedbackError}
+                </p>
+              )}
+
+              {feedbackSubmitted && (
+                <div
+                  role="status"
+                  className="bg-emerald-50 border border-emerald-200 rounded-lg px-3.5 py-2.5 text-xs text-emerald-900"
+                >
+                  피드백이 안전하게 접수되었습니다. 소중한 의견 감사합니다!
+                </div>
+              )}
+
+              <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-100">
+                <button
+                  type="button"
+                  disabled={isSendingFeedback}
+                  onClick={closeTrialNotice}
+                  className="px-4 py-2 text-xs font-medium bg-white border border-slate-300 text-slate-700 rounded-lg hover:bg-slate-50 transition-colors cursor-pointer"
+                >
+                  닫기
+                </button>
+                <button
+                  type="submit"
+                  disabled={isSendingFeedback}
+                  className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold bg-emerald-700 text-white rounded-lg hover:bg-emerald-800 disabled:opacity-60 transition-colors cursor-pointer"
+                >
+                  <Send className="w-3.5 h-3.5" />
+                  <span>{isSendingFeedback ? '전송 중...' : '피드백 하기'}</span>
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
 
       {/* Calculator Popup */}
       <CalculatorModal

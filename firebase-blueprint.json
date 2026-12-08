@@ -695,12 +695,76 @@
         "createdAt",
         "updatedAt"
       ]
+    },
+    "UserFeedback": {
+      "title": "UserFeedback",
+      "description": "User-submitted trial feedback delivered to the administrator (urimdesign7@gmail.com)",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Firebase Auth UID of the user who submitted the feedback"
+        },
+        "senderName": {
+          "type": "string",
+          "maxLength": 120,
+          "description": "Display name of the submitting user"
+        },
+        "senderEmail": {
+          "type": "string",
+          "format": "email",
+          "maxLength": 200,
+          "description": "Email address of the submitting user (PII)"
+        },
+        "recipientEmail": {
+          "type": "string",
+          "format": "email",
+          "maxLength": 200,
+          "description": "Fixed administrator recipient email (urimdesign7@gmail.com)"
+        },
+        "message": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 1500,
+          "description": "User feedback memo content"
+        },
+        "status": {
+          "type": "string",
+          "enum": ["new", "reviewed"],
+          "description": "Admin review status"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerId",
+        "senderName",
+        "senderEmail",
+        "recipientEmail",
+        "message",
+        "status",
+        "createdAt",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
     "/admins/{adminId}": {
       "schema": { "$ref": "#/entities/AdminGrant" },
       "description": "Trusted administrator role grants managed exclusively by verified administrators"
+    },
+    "/feedbacks/{feedbackId}": {
+      "schema": { "$ref": "#/entities/UserFeedback" },
+      "description": "User feedback submissions sent to urimdesign7@gmail.com, readable by the sender and verified administrators"
     },
     "/users/{userId}": {
       "schema": { "$ref": "#/entities/UserProfile" },

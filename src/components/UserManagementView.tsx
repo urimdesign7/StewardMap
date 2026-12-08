@@ -4,24 +4,31 @@ import {
   CheckCircle2,
   Copy,
   ExternalLink,
+  Mail,
+  MessageSquareText,
   Pencil,
   RefreshCw,
   Search,
   Shield,
   ShieldOff,
   Trash2,
+  Users,
   X,
 } from 'lucide-react';
 import firebaseConfig from '../../firebase-applet-config.json';
 import {
+  cloudAdminDeleteFeedback,
   cloudAdminDeleteUserProfile,
   cloudAdminSetAdminGrant,
+  cloudAdminUpdateFeedbackStatus,
   cloudAdminUpdateUser,
+  cloudFetchFeedbacks,
   cloudFetchManagedUsers,
 } from '../services/stewardshipFirestore';
-import { ManagedUserRecord } from '../types/stewardship';
+import { ManagedUserRecord, UserFeedbackRecord } from '../types/stewardship';
 
 type UserFilter = 'all' | 'admin' | 'member' | 'suspended';
+type AdminSubTab = 'users' | 'feedbacks';
 
 interface UserManagementViewProps {
   currentUserUid: string;
@@ -54,7 +61,10 @@ export const UserManagementView: React.FC<UserManagementViewProps> = ({
   currentUserUid,
   onNotify,
 }) => {
+  const [subTab, setSubTab] = useState<AdminSubTab>('users');
   const [users, setUsers] = useState<ManagedUserRecord[]>([]);
+  const [feedbacks, setFeedbacks] = useState<UserFeedbackRecord[]>([]);
+  const [busyFeedbackId, setBusyFeedbackId] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
@@ -77,8 +87,12 @@ export const UserManagementView: React.FC<UserManagementViewProps> = ({
     setLoading(true);
     setErrorMsg(null);
     try {
-      const list = await cloudFetchManagedUsers();
+      const [list, feedbackList] = await Promise.all([
+        cloudFetchManagedUsers(),
+        cloudFetchFeedbacks().catch(() => [] as UserFeedbackRecord[]),
+      ]);
       setUsers(list);
+      setFeedbacks(feedbackList);
     } catch (err) {
       setErrorMsg(
         err instanceof Error
@@ -99,8 +113,9 @@ export const UserManagementView: React.FC<UserManagementViewProps> = ({
     const active = users.filter((u) => u.status === 'active').length;
     const admins = users.filter((u) => u.isEffectiveAdmin).length;
     const suspended = users.filter((u) => u.status === 'suspended').length;
-    return { total, active, admins, suspended };
-  }, [users]);
+    const newFeedbacks = feedbacks.filter((f) => f.status === 'new').length;
+    return { total, active, admins, suspended, newFeedbacks };
+  }, [users, feedbacks]);
 
   const filteredUsers = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -240,6 +255,39 @@ export const UserManagementView: React.FC<UserManagementViewProps> = ({
       setErrorMsg('사용자 프로필을 삭제하는 중 오류가 발생했습니다.');
     } finally {
       setBusyUid(null);
+    }
+  };
+
+  const handleToggleFeedbackStatus = async (item: UserFeedbackRecord) => {
+    const nextStatus = item.status === 'reviewed' ? 'new' : 'reviewed';
+    setBusyFeedbackId(item.id);
+    setErrorMsg(null);
+    try {
+      await cloudAdminUpdateFeedbackStatus(item.id, nextStatus);
+      setFeedbacks((prev) =>
+        prev.map((f) => (f.id === item.id ? { ...f, status: nextStatus } : f))
+      );
+      onNotify(
+        nextStatus === 'reviewed' ? '피드백을 확인 완료 처리했습니다.' : '피드백을 미확인 상태로 변경했습니다.'
+      );
+    } catch {
+      setErrorMsg('피드백 상태를 변경하는 중 오류가 발생했습니다.');
+    } finally {
+      setBusyFeedbackId(null);
+    }
+  };
+
+  const handleDeleteFeedback = async (item: UserFeedbackRecord) => {
+    setBusyFeedbackId(item.id);
+    setErrorMsg(null);
+    try {
+      await cloudAdminDeleteFeedback(item.id);
+      setFeedbacks((prev) => prev.filter((f) => f.id !== item.id));
+      onNotify('피드백을 삭제했습니다.');
+    } catch {
+      setErrorMsg('피드백을 삭제하는 중 오류가 발생했습니다.');
+    } finally {
+      setBusyFeedbackId(null);
     }
   };
 
@@ -386,7 +434,144 @@ export const UserManagementView: React.FC<UserManagementViewProps> = ({
         </div>
       )}
 
-      {/* Main Directory Table Container */}
+      {/* Section Switcher: Users vs Feedback Inbox */}
+      <div className="flex items-center gap-2 border-b border-slate-200">
+        <button
+          type="button"
+          onClick={() => setSubTab('users')}
+          className={`inline-flex items-center gap-1.5 px-4 py-2.5 text-sm font-semibold border-b-2 -mb-px transition-colors cursor-pointer ${
+            subTab === 'users'
+              ? 'border-emerald-700 text-emerald-800'
+              : 'border-transparent text-slate-500 hover:text-slate-800'
+          }`}
+        >
+          <Users className="w-4 h-4" />
+          <span>사용자 목록</span>
+          <span className="text-xs font-mono-num text-slate-400">{stats.total}</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setSubTab('feedbacks')}
+          className={`inline-flex items-center gap-1.5 px-4 py-2.5 text-sm font-semibold border-b-2 -mb-px transition-colors cursor-pointer ${
+            subTab === 'feedbacks'
+              ? 'border-emerald-700 text-emerald-800'
+              : 'border-transparent text-slate-500 hover:text-slate-800'
+          }`}
+        >
+          <MessageSquareText className="w-4 h-4" />
+          <span>피드백 수신함</span>
+          <span className="text-xs font-mono-num text-slate-400">{feedbacks.length}</span>
+          {stats.newFeedbacks > 0 && (
+            <span className="text-[11px] font-semibold font-mono-num text-rose-600">
+              · 신규 {stats.newFeedbacks}
+            </span>
+          )}
+        </button>
+      </div>
+
+      {subTab === 'feedbacks' ? (
+        <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
+          <div className="px-5 py-4 border-b border-slate-200 flex items-center justify-between gap-3">
+            <div>
+              <h3 className="text-sm font-bold text-slate-900">사용자 피드백 수신함</h3>
+              <p className="text-xs text-slate-500 mt-0.5">
+                안내문 팝업에서 작성되어 <span className="font-mono-num">urimdesign7@gmail.com</span>
+                앞으로 접수된 피드백 내역입니다.
+              </p>
+            </div>
+            <span className="text-xs font-mono-num text-slate-500 shrink-0">
+              총 {feedbacks.length}건
+            </span>
+          </div>
+
+          {loading ? (
+            <div className="p-6 text-center text-xs text-slate-500">피드백을 불러오는 중...</div>
+          ) : feedbacks.length === 0 ? (
+            <div className="py-14 px-6 text-center space-y-1.5">
+              <p className="text-sm font-semibold text-slate-700">접수된 피드백이 아직 없습니다.</p>
+              <p className="text-xs text-slate-500">
+                사용자가 상단 안내문 팝업에서 피드백을 작성하면 이곳에 실시간으로 기록됩니다.
+              </p>
+            </div>
+          ) : (
+            <div className="divide-y divide-slate-100">
+              {feedbacks.map((fb) => {
+                const isBusy = busyFeedbackId === fb.id;
+                const replyHref = fb.senderEmail
+                  ? `mailto:${fb.senderEmail}?subject=${encodeURIComponent(
+                      '[청지기 재정관리] 소중한 피드백 감사드립니다'
+                    )}`
+                  : null;
+                return (
+                  <div key={fb.id} className="p-5 space-y-3 hover:bg-slate-50/50 transition-colors">
+                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                      <div className="flex flex-wrap items-center gap-2 min-w-0">
+                        <span className="text-sm font-semibold text-slate-900">
+                          {fb.senderName || '청지기 사용자'}
+                        </span>
+                        <span className="text-xs text-slate-500 font-mono-num">
+                          {fb.senderEmail || '-'}
+                        </span>
+                        <span
+                          className={`text-[11px] font-semibold ${
+                            fb.status === 'reviewed' ? 'text-slate-400' : 'text-emerald-700'
+                          }`}
+                        >
+                          {fb.status === 'reviewed' ? '· 확인 완료' : '· 신규 접수'}
+                        </span>
+                      </div>
+                      <span className="text-xs font-mono-num text-slate-400 shrink-0">
+                        {formatDateTime(fb.createdAt)}
+                      </span>
+                    </div>
+
+                    <p className="text-sm text-slate-700 leading-relaxed whitespace-pre-wrap break-words bg-slate-50 border border-slate-200/80 rounded-lg p-3.5">
+                      {fb.message}
+                    </p>
+
+                    <div className="flex items-center justify-end gap-1.5">
+                      {replyHref && (
+                        <a
+                          href={replyHref}
+                          className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-slate-700 bg-white border border-slate-200 rounded-md hover:bg-slate-50"
+                        >
+                          <Mail className="w-3.5 h-3.5 text-slate-500" />
+                          <span>답장 메일</span>
+                        </a>
+                      )}
+                      <button
+                        type="button"
+                        disabled={isBusy}
+                        onClick={() => handleToggleFeedbackStatus(fb)}
+                        className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-slate-700 bg-white border border-slate-200 rounded-md hover:bg-slate-50 disabled:opacity-50 cursor-pointer"
+                      >
+                        <CheckCircle2
+                          className={`w-3.5 h-3.5 ${
+                            fb.status === 'reviewed' ? 'text-slate-400' : 'text-emerald-700'
+                          }`}
+                        />
+                        <span>{fb.status === 'reviewed' ? '미확인 처리' : '확인 완료'}</span>
+                      </button>
+                      <button
+                        type="button"
+                        disabled={isBusy}
+                        onClick={() => handleDeleteFeedback(fb)}
+                        title="피드백 삭제"
+                        aria-label="피드백 삭제"
+                        className="p-1.5 text-slate-400 hover:text-red-700 hover:bg-red-50 rounded-md transition-colors disabled:opacity-50 cursor-pointer"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      ) : (
+      /* Main Directory Table Container */
       <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
         {/* Toolbar: Search + Segmented Filter */}
         <div className="p-4 border-b border-slate-200 flex flex-col md:flex-row md:items-center justify-between gap-3">
@@ -668,6 +853,7 @@ export const UserManagementView: React.FC<UserManagementViewProps> = ({
           </div>
         )}
       </div>
+      )}
 
       {/* Quiet Operational Notes */}
       <div className="bg-slate-50 border border-slate-200 rounded-xl p-4 text-xs text-slate-600 space-y-1 leading-relaxed">

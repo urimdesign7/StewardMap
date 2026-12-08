@@ -34,6 +34,8 @@ import {
   StewardshipPledgeState,
   UserAccountStatus,
   UserAuthProvider,
+  UserFeedbackRecord,
+  UserFeedbackStatus,
   VerseMemo,
 } from '../types/stewardship';
 
@@ -1457,3 +1459,91 @@ export async function cloudAdminDeleteUserProfile(targetUid: string): Promise<vo
     handleFirestoreError(error, OperationType.DELETE, path);
   }
 }
+
+// --- Trial Feedback Helpers (recipient: urimdesign7@gmail.com) ---
+
+export const FEEDBACK_RECIPIENT_EMAIL = 'urimdesign7@gmail.com';
+
+export async function cloudSubmitFeedback(params: {
+  uid: string;
+  senderName: string;
+  senderEmail: string;
+  message: string;
+}): Promise<string> {
+  const safeUid = sanitizeId(params.uid, 'user');
+  const trimmedMsg = clampStr(params.message, 1500);
+  if (!trimmedMsg) {
+    throw new Error('피드백 내용을 입력해 주세요.');
+  }
+  const feedbackId = `fb-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+  const path = `feedbacks/${feedbackId}`;
+  try {
+    await setDoc(doc(db, 'feedbacks', feedbackId), {
+      ownerId: safeUid,
+      senderName: clampStr(params.senderName, 120),
+      senderEmail: clampStr(params.senderEmail, 200),
+      recipientEmail: FEEDBACK_RECIPIENT_EMAIL,
+      message: trimmedMsg,
+      status: 'new',
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+    return feedbackId;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, path);
+  }
+}
+
+export async function cloudFetchFeedbacks(): Promise<UserFeedbackRecord[]> {
+  let snap;
+  try {
+    snap = await getDocs(query(collection(db, 'feedbacks'), limit(200)));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, 'feedbacks');
+  }
+
+  return snap.docs
+    .map((docSnap) => {
+      const d = docSnap.data();
+      const status: UserFeedbackStatus = d.status === 'reviewed' ? 'reviewed' : 'new';
+      return {
+        id: docSnap.id,
+        ownerId: String(d.ownerId ?? ''),
+        senderName: String(d.senderName ?? ''),
+        senderEmail: String(d.senderEmail ?? ''),
+        recipientEmail: String(d.recipientEmail ?? FEEDBACK_RECIPIENT_EMAIL),
+        message: String(d.message ?? ''),
+        status,
+        createdAt: toIsoTimestamp(d.createdAt),
+        updatedAt: toIsoTimestamp(d.updatedAt),
+      } as UserFeedbackRecord;
+    })
+    .sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || ''));
+}
+
+export async function cloudAdminUpdateFeedbackStatus(
+  feedbackId: string,
+  status: UserFeedbackStatus
+): Promise<void> {
+  const safeId = sanitizeId(feedbackId, 'fb');
+  const path = `feedbacks/${safeId}`;
+  try {
+    await updateDoc(doc(db, 'feedbacks', safeId), {
+      status: status === 'reviewed' ? 'reviewed' : 'new',
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function cloudAdminDeleteFeedback(feedbackId: string): Promise<void> {
+  const safeId = sanitizeId(feedbackId, 'fb');
+  const path = `feedbacks/${safeId}`;
+  try {
+    await deleteDoc(doc(db, 'feedbacks', safeId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+

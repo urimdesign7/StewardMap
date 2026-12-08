@@ -190,3 +190,18 @@ export interface ManagedUserRecord {
   lastLoginAt: string | null;
   updatedAt: string | null;
 }
+
+export type UserFeedbackStatus = 'new' | 'reviewed';
+
+export interface UserFeedbackRecord {
+  id: string;
+  ownerId: string;
+  senderName: string;
+  senderEmail: string;
+  recipientEmail: string;
+  message: string;
+  status: UserFeedbackStatus;
+  createdAt: string | null;
+  updatedAt: string | null;
+}
+
