@@ -1538,7 +1538,10 @@ export default function App() {
               <p className="text-xs text-slate-700 leading-relaxed break-keep">
                 지금 보이시는 데이터는 예제 자료 입니다. 실제 사용해보시려면{' '}
                 <strong className="font-semibold text-red-700">초기세팅</strong> 버튼을 사용하여
-                초기화 후 사용하시기 바랍니다
+                초기화 후 사용하시기 바랍니다. 10일 후에도 계정자료를 지우지 않고 계속 사용하기
+                원하시면 피드백 메모에{' '}
+                <strong className="font-semibold text-emerald-700">'계속 사용원함'</strong>으로
+                써주시면 자세한 안내문이 나갈 예정입니다.
               </p>
             </div>
 
