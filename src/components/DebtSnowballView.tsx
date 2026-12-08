@@ -256,7 +256,7 @@ export const DebtSnowballView: React.FC<DebtSnowballViewProps> = ({
 
   const handleExportCSV = () => {
     const headers = [
-      '스노우볼우선순위',
+      '순위',
       '채권자',
       '부채종류',
       '상환정책',
@@ -774,15 +774,28 @@ export const DebtSnowballView: React.FC<DebtSnowballViewProps> = ({
             <table className="w-full text-sm">
               <thead>
                 <tr className="border-b border-slate-200 bg-slate-50 text-xs text-slate-600">
-                  <th className="py-3 px-4 text-center font-semibold">스노우볼 우선순위</th>
-                  <th className="py-3 px-4 text-left font-semibold">채권자 · 부채종류 · 상환정책</th>
-                  <th className="py-3 px-4 text-right font-semibold">남은 잔액</th>
-                  <th className="py-3 px-4 text-right font-semibold">월 납부액 / 정책</th>
-                  <th className="py-3 px-4 text-right font-semibold">이자율</th>
-                  <th className="py-3 px-4 text-right font-semibold">눈덩이 가속 상환액</th>
-                  <th className="py-3 px-4 text-center font-semibold">완납 예정 · 상환 기한</th>
-                  <th className="py-3 px-4 text-right font-semibold">예상 이자</th>
-                  <th className="py-3 px-4 text-right font-semibold">관리</th>
+                  <th className="py-3 pl-3.5 pr-2 text-center font-semibold whitespace-nowrap">순위</th>
+                  <th className="py-3 px-3 min-w-[200px] w-full text-left font-semibold whitespace-nowrap leading-snug">
+                    <div>채권자</div>
+                    <div className="text-[11px] font-medium text-slate-500">부채종류</div>
+                    <div className="text-[11px] font-medium text-slate-500">상환정책</div>
+                  </th>
+                  <th className="py-3 px-2.5 text-right font-semibold whitespace-nowrap">남은 잔액</th>
+                  <th className="py-3 px-2.5 text-right font-semibold whitespace-nowrap leading-snug">
+                    <div>월 납부액</div>
+                    <div className="text-[11px] font-medium text-slate-500">정책</div>
+                  </th>
+                  <th className="py-3 px-2.5 text-right font-semibold whitespace-nowrap">이자율</th>
+                  <th className="py-3 px-2.5 text-right font-semibold whitespace-nowrap leading-snug">
+                    <div>눈덩이 가속</div>
+                    <div className="text-[11px] font-medium text-slate-500">상환액</div>
+                  </th>
+                  <th className="py-3 px-2.5 text-center font-semibold whitespace-nowrap leading-snug">
+                    <div>완납 예정</div>
+                    <div className="text-[11px] font-medium text-slate-500">상환 기한</div>
+                  </th>
+                  <th className="py-3 px-2.5 text-right font-semibold whitespace-nowrap">예상 이자</th>
+                  <th className="py-3 pl-2 pr-3.5 text-right font-semibold whitespace-nowrap">관리</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
@@ -793,22 +806,26 @@ export const DebtSnowballView: React.FC<DebtSnowballViewProps> = ({
                       key={row.debt.id}
                       className={isFirst ? 'bg-amber-50/40' : 'hover:bg-slate-50/70'}
                     >
-                      <td className="py-3 px-4 text-center font-mono-num">
+                      <td className="py-3 pl-3.5 pr-2 text-center font-mono-num whitespace-nowrap">
                         <span
                           className={`inline-block font-bold ${
                             isFirst ? 'text-amber-700' : 'text-slate-700'
                           }`}
                         >
-                          {row.rank}순위
+                          {row.rank}
                         </span>
                         {isFirst && (
                           <p className="text-[11px] font-medium text-amber-700">집중 상환</p>
                         )}
                       </td>
-                      <td className="py-3 px-4">
-                        <div className="flex items-center gap-2 flex-wrap">
+                      <td className="py-3 px-3 min-w-[200px]">
+                        <div className="space-y-0.5 leading-snug">
                           <p className="font-semibold text-slate-900">{row.debt.creditor}</p>
-                          <span
+                          <p className="text-xs text-slate-500">
+                            {row.debt.debtType}
+                            {row.debt.memo ? ` · ${row.debt.memo}` : ''}
+                          </p>
+                          <p
                             className={`text-[11px] font-medium ${
                               row.isAdHoc
                                 ? 'text-amber-700'
@@ -818,21 +835,17 @@ export const DebtSnowballView: React.FC<DebtSnowballViewProps> = ({
                             }`}
                           >
                             {row.isAdHoc
-                              ? '· 돈 생길 때마다 상환'
+                              ? '돈 생길 때마다 상환'
                               : row.isInterestOnly
-                              ? '· 매월 이자만 납부'
-                              : '· 매월 원리금 상환'}
-                          </span>
+                              ? '매월 이자만 납부'
+                              : '매월 원리금 상환'}
+                          </p>
                         </div>
-                        <p className="text-xs text-slate-500 mt-0.5">
-                          {row.debt.debtType}
-                          {row.debt.memo ? ` · ${row.debt.memo}` : ''}
-                        </p>
                       </td>
-                      <td className="py-3 px-4 text-right font-mono-num font-semibold text-slate-900">
-                        {formatKRW(row.debt.balance)}
+                      <td className="py-3 px-2.5 text-right font-mono-num font-semibold text-slate-900 whitespace-nowrap">
+                        {Math.round(row.debt.balance).toLocaleString('ko-KR')}
                       </td>
-                      <td className="py-3 px-4 text-right font-mono-num">
+                      <td className="py-3 px-2.5 text-right font-mono-num whitespace-nowrap">
                         {row.isAdHoc ? (
                           <span className="text-xs font-medium text-amber-700">
                             고정액 없음 (수시)
@@ -840,20 +853,20 @@ export const DebtSnowballView: React.FC<DebtSnowballViewProps> = ({
                         ) : row.isInterestOnly ? (
                           <div>
                             <span className="text-sky-700 font-medium">
-                              {formatKRW(row.monthlyOutflow)}
+                              {Math.round(row.monthlyOutflow).toLocaleString('ko-KR')}
                             </span>
                             <p className="text-[11px] text-sky-600">이자만 (원금 유지)</p>
                           </div>
                         ) : (
                           <span className="text-slate-700">
-                            {formatKRW(row.debt.monthlyPayment)}
+                            {Math.round(row.debt.monthlyPayment).toLocaleString('ko-KR')}
                           </span>
                         )}
                       </td>
-                      <td className="py-3 px-4 text-right font-mono-num text-slate-700">
+                      <td className="py-3 px-2.5 text-right font-mono-num text-slate-700 whitespace-nowrap">
                         {row.debt.interestRate.toFixed(1)}%
                       </td>
-                      <td className="py-3 px-4 text-right font-mono-num font-medium">
+                      <td className="py-3 px-2.5 text-right font-mono-num font-medium whitespace-nowrap">
                         {row.isUnscheduled ? (
                           row.isInterestOnly &&
                           row.dueDate &&
@@ -877,7 +890,7 @@ export const DebtSnowballView: React.FC<DebtSnowballViewProps> = ({
                           </span>
                         )}
                       </td>
-                      <td className="py-3 px-4 text-center font-mono-num">
+                      <td className="py-3 px-2.5 text-center font-mono-num whitespace-nowrap">
                         {row.isUnscheduled ? (
                           row.isInterestOnly ? (
                             <>
@@ -927,61 +940,65 @@ export const DebtSnowballView: React.FC<DebtSnowballViewProps> = ({
                           </div>
                         )}
                       </td>
-                      <td className="py-3 px-4 text-right font-mono-num text-slate-600">
-                        {formatKRW(row.totalInterest)}
+                      <td className="py-3 px-2.5 text-right font-mono-num text-slate-600 whitespace-nowrap">
+                        {Math.round(row.totalInterest).toLocaleString('ko-KR')}
                       </td>
-                      <td className="py-3 px-4 text-right whitespace-nowrap">
-                        <button
-                          type="button"
-                          onClick={() =>
-                            openPaymentModal(
-                              row.debt,
+                      <td className="py-3 pl-2 pr-3.5 text-right whitespace-nowrap">
+                        <div className="inline-flex flex-col items-end gap-1">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              openPaymentModal(
+                                row.debt,
+                                row.isAdHoc
+                                  ? 0
+                                  : row.isInterestOnly
+                                  ? row.monthlyOutflow
+                                  : isFirst
+                                  ? row.debt.monthlyPayment + state.snowballExtraMonthly
+                                  : row.debt.monthlyPayment
+                              )
+                            }
+                            className={`px-2.5 py-1 text-xs font-medium border rounded cursor-pointer ${
                               row.isAdHoc
-                                ? 0
+                                ? 'bg-amber-50 text-amber-800 border-amber-200 hover:bg-amber-100'
                                 : row.isInterestOnly
-                                ? row.monthlyOutflow
-                                : isFirst
-                                ? row.debt.monthlyPayment + state.snowballExtraMonthly
-                                : row.debt.monthlyPayment
-                            )
-                          }
-                          className={`px-2.5 py-1 mr-1 text-xs font-medium border rounded cursor-pointer ${
-                            row.isAdHoc
-                              ? 'bg-amber-50 text-amber-800 border-amber-200 hover:bg-amber-100'
+                                ? 'bg-sky-50 text-sky-800 border-sky-200 hover:bg-sky-100'
+                                : 'bg-emerald-50 text-emerald-800 border-emerald-200 hover:bg-emerald-100'
+                            }`}
+                            title={
+                              row.isAdHoc
+                                ? '돈이 생겼을 때 원하는 금액만큼 상환 반영'
+                                : row.isInterestOnly
+                                ? '월 이자 납부 또는 원금 일부 상환 기록'
+                                : '이달 상환액을 대출잔액에서 차감'
+                            }
+                          >
+                            {row.isAdHoc
+                              ? '수시 상환'
                               : row.isInterestOnly
-                              ? 'bg-sky-50 text-sky-800 border-sky-200 hover:bg-sky-100'
-                              : 'bg-emerald-50 text-emerald-800 border-emerald-200 hover:bg-emerald-100'
-                          }`}
-                          title={
-                            row.isAdHoc
-                              ? '돈이 생겼을 때 원하는 금액만큼 상환 반영'
-                              : row.isInterestOnly
-                              ? '월 이자 납부 또는 원금 일부 상환 기록'
-                              : '이달 상환액을 대출잔액에서 차감'
-                          }
-                        >
-                          {row.isAdHoc
-                            ? '수시 상환'
-                            : row.isInterestOnly
-                            ? '이자·원금 반영'
-                            : '상환반영'}
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => startEdit(row.debt)}
-                          className="p-1.5 text-slate-400 hover:text-slate-800 cursor-pointer"
-                          title="수정"
-                        >
-                          <Edit3 className="w-3.5 h-3.5" />
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => onDeleteDebt(row.debt.id)}
-                          className="p-1.5 text-slate-400 hover:text-red-600 cursor-pointer"
-                          title="삭제"
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
-                        </button>
+                              ? '이자·원금 반영'
+                              : '상환반영'}
+                          </button>
+                          <div className="inline-flex items-center gap-0.5">
+                            <button
+                              type="button"
+                              onClick={() => startEdit(row.debt)}
+                              className="p-1 text-slate-400 hover:text-slate-800 rounded hover:bg-slate-100 cursor-pointer"
+                              title="수정"
+                            >
+                              <Edit3 className="w-3.5 h-3.5" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => onDeleteDebt(row.debt.id)}
+                              className="p-1 text-slate-400 hover:text-red-600 rounded hover:bg-red-50 cursor-pointer"
+                              title="삭제"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
+                        </div>
                       </td>
                     </tr>
                   );
