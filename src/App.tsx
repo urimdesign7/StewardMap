@@ -1515,7 +1515,7 @@ export default function App() {
                   <h3 id="trial-notice-title" className="text-base font-bold text-slate-900">
                     안내문
                   </h3>
-                  <p className="text-xs text-slate-500 mt-0.5">10일간 시험 Version 안내</p>
+                  <p className="text-xs text-slate-500 mt-0.5">10일간 시범 운영 안내</p>
                 </div>
               </div>
               <button
@@ -1530,18 +1530,18 @@ export default function App() {
 
             <div className="bg-slate-50 border border-slate-200 rounded-lg p-4 space-y-3">
               <p className="text-sm text-slate-700 leading-relaxed break-keep">
-                이 앱은 10일간 시험 Version으로 개발되었습니다. 사용해 보시면서 추가 요청사항이나
-                개선사항들을 Feedback해 주시면 감사하겠습니다. 좋은 피드백을 주신 분께는 정식제품
-                오픈시 한달 무료사용권을 드립니다~~
+                본 애플리케이션은 10일간의 시범 운영 버전으로 제공됩니다. 사용 중 보완이 필요한
+                사항이나 추가 기능을 제안해 주시면, 더 완성도 높은 서비스로 발전시키는 데 소중히
+                반영하겠습니다. 정성스러운 의견을 보내주신 분들께는 정식 버전 출시 시 1개월 무료
+                이용 혜택을 드립니다.
               </p>
               <hr className="border-slate-200" />
               <p className="text-xs text-slate-700 leading-relaxed break-keep">
-                지금 보이시는 데이터는 예제 자료 입니다. 실제 사용해보시려면{' '}
-                <strong className="font-semibold text-red-700">초기세팅</strong> 버튼을 사용하여
-                초기화 후 사용하시기 바랍니다. 10일 후에도 계정자료를 지우지 않고 계속 사용하기
-                원하시면 피드백 메모에{' '}
-                <strong className="font-semibold text-emerald-700">'계속 사용원함'</strong>으로
-                써주시면 자세한 안내문이 나갈 예정입니다.
+                현재 표시된 데이터는 예제 자료입니다. 실제 사용 시{' '}
+                <strong className="font-semibold text-red-700">초기세팅</strong> 버튼으로 초기화한
+                뒤 이용해 주세요. 10일 이후에도 데이터를 유지해 계속 사용하시려면 피드백 메모에{' '}
+                <strong className="font-semibold text-emerald-700">'계속 사용원함'</strong>을 남겨
+                주시면 상세 안내를 보내드리겠습니다.
               </p>
             </div>
 

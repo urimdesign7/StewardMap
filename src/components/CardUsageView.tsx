@@ -1090,11 +1090,11 @@ export const CardUsageView: React.FC<CardUsageViewProps> = ({
       {/* Detail Table & Monthly Summary Section */}
       <section className="space-y-4">
         <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
-          <div className="flex items-center gap-1 p-1 bg-slate-200/70 rounded-lg self-start">
+          <div className="max-w-full overflow-x-auto flex items-center gap-1 p-1 bg-slate-200/70 rounded-lg self-start">
             <button
               type="button"
               onClick={() => setListMode('month')}
-              className={`px-3 py-1.5 text-xs font-semibold rounded-md transition-colors whitespace-nowrap cursor-pointer ${
+              className={`px-3 py-1.5 text-xs font-semibold rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                 listMode === 'month'
                   ? 'bg-white text-slate-900 shadow-xs'
                   : 'text-slate-600 hover:text-slate-900'
@@ -1105,7 +1105,7 @@ export const CardUsageView: React.FC<CardUsageViewProps> = ({
             <button
               type="button"
               onClick={() => setListMode('all')}
-              className={`px-3 py-1.5 text-xs font-semibold rounded-md transition-colors whitespace-nowrap cursor-pointer ${
+              className={`px-3 py-1.5 text-xs font-semibold rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                 listMode === 'all'
                   ? 'bg-white text-slate-900 shadow-xs'
                   : 'text-slate-600 hover:text-slate-900'
@@ -1116,7 +1116,7 @@ export const CardUsageView: React.FC<CardUsageViewProps> = ({
             <button
               type="button"
               onClick={() => setListMode('summary')}
-              className={`px-3 py-1.5 text-xs font-semibold rounded-md transition-colors whitespace-nowrap cursor-pointer ${
+              className={`px-3 py-1.5 text-xs font-semibold rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                 listMode === 'summary'
                   ? 'bg-white text-slate-900 shadow-xs'
                   : 'text-slate-600 hover:text-slate-900'
@@ -1142,14 +1142,14 @@ export const CardUsageView: React.FC<CardUsageViewProps> = ({
                 ))}
               </select>
 
-              <div className="relative">
+              <div className="relative flex-1 min-w-[160px] sm:flex-initial">
                 <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
                 <input
                   type="text"
                   value={searchQuery}
                   onChange={(e) => setSearchQuery(e.target.value)}
                   placeholder="카드명, 내용, 메모 검색"
-                  className="pl-9 pr-3 py-2 text-xs bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-600 w-48 sm:w-56"
+                  className="pl-9 pr-3 py-2 text-xs bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-600 w-full sm:w-56"
                 />
               </div>
             </div>
@@ -1158,7 +1158,7 @@ export const CardUsageView: React.FC<CardUsageViewProps> = ({
 
         {listMode === 'summary' ? (
           <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
-            <div className="px-5 py-3.5 bg-slate-50 border-b border-slate-200 flex items-center justify-between text-xs">
+            <div className="px-4 sm:px-5 py-3.5 bg-slate-50 border-b border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-1 text-xs">
               <span className="text-slate-600">
                 월별 카드 사용 집계{' '}
                 <strong className="font-mono-num text-slate-900">
@@ -1185,13 +1185,13 @@ export const CardUsageView: React.FC<CardUsageViewProps> = ({
                 <table className="w-full text-sm">
                   <thead>
                     <tr className="border-b border-slate-200 text-xs text-slate-500 bg-white">
-                      <th className="py-2.5 px-4 text-left font-medium">집계월</th>
-                      <th className="py-2.5 px-4 text-right font-medium">건수</th>
-                      <th className="py-2.5 px-4 text-right font-medium">신용카드</th>
-                      <th className="py-2.5 px-4 text-right font-medium">체크카드</th>
-                      <th className="py-2.5 px-4 text-right font-medium">월 합계</th>
-                      <th className="py-2.5 px-4 text-right font-medium">전월 대비</th>
-                      <th className="py-2.5 px-4 text-left font-medium">최다 사용 카드</th>
+                      <th className="py-2.5 px-4 text-left font-medium whitespace-nowrap">집계월</th>
+                      <th className="py-2.5 px-4 text-right font-medium whitespace-nowrap">건수</th>
+                      <th className="py-2.5 px-4 text-right font-medium whitespace-nowrap">신용카드</th>
+                      <th className="py-2.5 px-4 text-right font-medium whitespace-nowrap">체크카드</th>
+                      <th className="py-2.5 px-4 text-right font-medium whitespace-nowrap">월 합계</th>
+                      <th className="py-2.5 px-4 text-right font-medium whitespace-nowrap">전월 대비</th>
+                      <th className="py-2.5 px-4 text-left font-medium whitespace-nowrap">최다 사용 카드</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100">
@@ -1295,38 +1295,54 @@ export const CardUsageView: React.FC<CardUsageViewProps> = ({
                 <table className="w-full text-sm">
                   <thead>
                     <tr className="border-b border-slate-200 text-xs text-slate-500 bg-white">
-                      <th className="py-2.5 px-4 text-left font-medium">집계월 / 일자</th>
-                      <th className="py-2.5 px-4 text-left font-medium">카드명</th>
-                      <th className="py-2.5 px-4 text-left font-medium">구분</th>
-                      <th className="py-2.5 px-4 text-left font-medium">내용 및 메모</th>
-                      <th className="py-2.5 px-4 text-right font-medium">사용 금액</th>
-                      <th className="py-2.5 px-4 text-right font-medium">관리</th>
+                      <th className="py-2.5 pl-4 pr-3 text-left font-medium whitespace-nowrap">
+                        집계월 / 일자
+                      </th>
+                      <th className="py-2.5 px-3 text-left font-medium whitespace-nowrap">
+                        카드명
+                      </th>
+                      <th className="py-2.5 px-3 text-left font-medium whitespace-nowrap">
+                        구분
+                      </th>
+                      <th className="py-2.5 px-3 min-w-[220px] w-full text-left font-medium whitespace-nowrap">
+                        내용 및 메모
+                      </th>
+                      <th className="py-2.5 px-3 text-right font-medium whitespace-nowrap">
+                        사용 금액
+                      </th>
+                      <th className="py-2.5 pl-3 pr-4 text-right font-medium whitespace-nowrap">
+                        관리
+                      </th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100">
                     {filteredEntries.map((item) => (
                       <tr key={item.id} className="hover:bg-slate-50/70">
-                        <td className="py-2.5 px-4 text-xs font-mono-num whitespace-nowrap">
+                        <td className="py-2.5 pl-4 pr-3 text-xs font-mono-num whitespace-nowrap">
                           <span className="text-slate-900 font-medium">{item.month}</span>
                           <span className="text-slate-400"> · {item.date}</span>
                         </td>
-                        <td className="py-2.5 px-4 text-xs whitespace-nowrap">
+                        <td className="py-2.5 px-3 text-xs whitespace-nowrap">
                           <span className="font-semibold text-slate-900">{item.cardName}</span>
                           <span className="text-slate-400"> · {item.cardType}</span>
                         </td>
-                        <td className="py-2.5 px-4 text-xs text-slate-600 whitespace-nowrap">
+                        <td className="py-2.5 px-3 text-xs text-slate-600 whitespace-nowrap">
                           {item.category}
                         </td>
-                        <td className="py-2.5 px-4">
-                          <p className="text-slate-900 font-medium">{item.description}</p>
+                        <td className="py-2.5 px-3 min-w-[220px]">
+                          <p className="text-slate-900 font-medium break-keep leading-snug">
+                            {item.description}
+                          </p>
                           {item.memo && (
-                            <p className="text-xs text-slate-400 mt-0.5">{item.memo}</p>
+                            <p className="text-xs text-slate-400 mt-0.5 break-keep leading-snug">
+                              {item.memo}
+                            </p>
                           )}
                         </td>
-                        <td className="py-2.5 px-4 text-right font-mono-num font-semibold text-slate-900 whitespace-nowrap">
+                        <td className="py-2.5 px-3 text-right font-mono-num font-semibold text-slate-900 whitespace-nowrap">
                           {formatKRW(item.amount)}
                         </td>
-                        <td className="py-2.5 px-4 text-right whitespace-nowrap">
+                        <td className="py-2.5 pl-3 pr-4 text-right whitespace-nowrap">
                           <button
                             type="button"
                             onClick={() => handleStartEdit(item)}
