@@ -476,7 +476,7 @@ export const UserManagementView: React.FC<UserManagementViewProps> = ({
             <div>
               <h3 className="text-sm font-bold text-slate-900">사용자 피드백 수신함</h3>
               <p className="text-xs text-slate-500 mt-0.5">
-                안내문 팝업에서 작성되어 <span className="font-mono-num">urimdesign7@gmail.com</span>
+                필독 팝업에서 작성되어 <span className="font-mono-num">urimdesign7@gmail.com</span>
                 앞으로 접수된 피드백 내역입니다.
               </p>
             </div>
@@ -491,7 +491,7 @@ export const UserManagementView: React.FC<UserManagementViewProps> = ({
             <div className="py-14 px-6 text-center space-y-1.5">
               <p className="text-sm font-semibold text-slate-700">접수된 피드백이 아직 없습니다.</p>
               <p className="text-xs text-slate-500">
-                사용자가 상단 안내문 팝업에서 피드백을 작성하면 이곳에 실시간으로 기록됩니다.
+                사용자가 상단 필독 팝업에서 피드백을 작성하면 이곳에 실시간으로 기록됩니다.
               </p>
             </div>
           ) : (

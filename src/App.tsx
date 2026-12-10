@@ -1244,12 +1244,12 @@ export default function App() {
             <button
               type="button"
               onClick={() => setTrialNoticeOpen(true)}
-              aria-label="시험 버전 안내문 보기"
-              title="시험 버전 안내문"
+              aria-label="필독 안내 보기"
+              title="필독"
               className="inline-flex items-center gap-1.5 px-2.5 py-2 text-xs font-semibold rounded-lg border border-rose-200 bg-rose-50/70 text-rose-700 hover:bg-rose-50 hover:border-rose-300 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
             >
               <Heart className="w-3.5 h-3.5 fill-rose-500 text-rose-500 shrink-0" />
-              <span>안내문</span>
+              <span>필독</span>
             </button>
 
             <div className="flex items-center gap-1.5 bg-slate-50 border border-slate-300 rounded-lg px-2.5 py-1.5">
@@ -1496,7 +1496,7 @@ export default function App() {
       {/* Trial Version Notice & Feedback Modal */}
       {trialNoticeOpen && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/50 no-print"
+          className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-2 sm:p-4 bg-slate-900/50 no-print"
           onClick={closeTrialNotice}
         >
           <div
@@ -1504,16 +1504,17 @@ export default function App() {
             aria-modal="true"
             aria-labelledby="trial-notice-title"
             onClick={(e) => e.stopPropagation()}
-            className="bg-white border border-slate-200 rounded-xl max-w-lg w-full max-h-[90vh] overflow-y-auto p-6 space-y-4 shadow-xl"
+            className="bg-white border border-slate-200 rounded-xl max-w-lg w-full max-h-[88dvh] sm:max-h-[90dvh] flex flex-col overflow-hidden shadow-xl"
           >
-            <div className="flex items-start justify-between gap-3">
+            {/* Fixed Modal Header */}
+            <div className="shrink-0 flex items-start justify-between gap-3 px-4 py-3.5 sm:px-6 sm:py-4 border-b border-slate-100 bg-white">
               <div className="flex items-center gap-3">
                 <div className="w-9 h-9 rounded-lg bg-rose-50 border border-rose-200 text-rose-500 flex items-center justify-center shrink-0">
                   <Heart className="w-4 h-4 fill-rose-500 text-rose-500" />
                 </div>
                 <div>
                   <h3 id="trial-notice-title" className="text-base font-bold text-slate-900">
-                    안내문
+                    필독
                   </h3>
                   <p className="text-xs text-slate-500 mt-0.5">10일간 시범 운영 안내</p>
                 </div>
@@ -1521,88 +1522,94 @@ export default function App() {
               <button
                 type="button"
                 onClick={closeTrialNotice}
-                aria-label="안내문 닫기"
-                className="p-1 text-slate-400 hover:text-slate-700 rounded cursor-pointer"
+                aria-label="필독 닫기"
+                className="p-1.5 text-slate-400 hover:text-slate-700 rounded cursor-pointer"
               >
                 <X className="w-4 h-4" />
               </button>
             </div>
 
-            <div className="bg-slate-50 border border-slate-200 rounded-lg p-4 space-y-3">
-              <p className="text-sm text-slate-700 leading-relaxed break-keep">
-                본 애플리케이션은 10일간의 시범 운영 버전으로 제공됩니다. 사용 중 보완이 필요한
-                사항이나 추가 기능을 제안해 주시면, 더 완성도 높은 서비스로 발전시키는 데 소중히
-                반영하겠습니다. 정성스러운 의견을 보내주신 분들께는 정식 버전 출시 시 1개월 무료
-                이용 혜택을 드립니다.
-              </p>
-              <hr className="border-slate-200" />
-              <p className="text-xs text-slate-700 leading-relaxed break-keep">
-                현재 표시된 데이터는 예제 자료입니다. 실제 사용 시{' '}
-                <strong className="font-semibold text-red-700">초기세팅</strong> 버튼으로 초기화한
-                뒤 이용해 주세요. 10일 이후에도 데이터를 유지해 계속 사용하시려면 피드백 메모에{' '}
-                <strong className="font-semibold text-emerald-700">'계속 사용원함'</strong>을 남겨
-                주시면 상세 안내를 보내드리겠습니다.
-              </p>
-            </div>
-
-            <form onSubmit={handleSubmitFeedback} className="space-y-3">
-              <div className="space-y-1.5">
-                <div className="flex items-center justify-between gap-2">
-                  <label
-                    htmlFor="trial-feedback-memo"
-                    className="block text-xs font-semibold text-slate-700"
-                  >
-                    피드백 메모
-                  </label>
-                  <span className="text-[11px] text-slate-400 font-mono-num">
-                    수신: {FEEDBACK_RECIPIENT_EMAIL}
-                  </span>
+            <form onSubmit={handleSubmitFeedback} className="flex-1 min-h-0 flex flex-col">
+              {/* Scrollable Notice & Feedback Input Body */}
+              <div className="flex-1 min-h-0 overflow-y-auto px-4 py-3.5 sm:px-6 sm:py-4 space-y-3.5">
+                <div className="bg-slate-50 border border-slate-200 rounded-lg p-3.5 sm:p-4 space-y-2.5">
+                  <p className="text-xs sm:text-sm text-slate-700 leading-relaxed break-keep">
+                    본 애플리케이션은 10일간의 시범 운영 버전으로 제공됩니다. 사용 중 보완이 필요한
+                    사항이나 추가 기능을 제안해 주시면, 더 완성도 높은 서비스로 발전시키는 데
+                    소중히 반영하겠습니다. 정성스러운 의견을 보내주신 분들께는 정식 버전 출시 시
+                    1개월 무료 이용 혜택을 드립니다.
+                  </p>
+                  <hr className="border-slate-200" />
+                  <p className="text-xs text-slate-700 leading-relaxed break-keep">
+                    현재 표시된 데이터는 예제 자료입니다. 실제 사용 시{' '}
+                    <strong className="font-semibold text-red-700">초기세팅</strong> 버튼으로
+                    초기화한 뒤 이용해 주세요. 10일 이후에도 데이터를 유지해 계속 사용하시려면
+                    피드백 메모에{' '}
+                    <strong className="font-semibold text-emerald-700">'계속 사용원함'</strong>을
+                    남겨 주시면 상세 안내를 보내드리겠습니다.
+                  </p>
                 </div>
-                <textarea
-                  id="trial-feedback-memo"
-                  rows={4}
-                  maxLength={1500}
-                  value={feedbackMemo}
-                  onChange={(e) => {
-                    setFeedbackMemo(e.target.value);
-                    if (feedbackError) setFeedbackError(null);
-                  }}
-                  placeholder="사용 중 불편한 점, 오류, 추가 요청사항 등을 자유롭게 작성해 주세요."
-                  className="w-full px-3 py-2.5 text-sm border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-600 focus:border-emerald-600 resize-none"
-                />
-                <p className="text-[11px] text-slate-400 text-right font-mono-num">
-                  {feedbackMemo.length} / 1500
-                </p>
+
+                <div className="space-y-1.5">
+                  <div className="flex flex-wrap items-center justify-between gap-1.5">
+                    <label
+                      htmlFor="trial-feedback-memo"
+                      className="block text-xs font-semibold text-slate-700"
+                    >
+                      피드백 메모
+                    </label>
+                    <span className="text-[11px] text-slate-400 font-mono-num">
+                      수신: {FEEDBACK_RECIPIENT_EMAIL}
+                    </span>
+                  </div>
+                  <textarea
+                    id="trial-feedback-memo"
+                    rows={3}
+                    maxLength={1500}
+                    value={feedbackMemo}
+                    onFocus={(e) => e.currentTarget.scrollIntoView({ block: 'nearest' })}
+                    onChange={(e) => {
+                      setFeedbackMemo(e.target.value);
+                      if (feedbackError) setFeedbackError(null);
+                    }}
+                    placeholder="사용 중 불편한 점, 오류, 추가 요청사항 등을 자유롭게 작성해 주세요."
+                    className="w-full px-3 py-2.5 text-base sm:text-sm border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-600 focus:border-emerald-600 resize-none"
+                  />
+                  <p className="text-[11px] text-slate-400 text-right font-mono-num">
+                    {feedbackMemo.length} / 1500
+                  </p>
+                </div>
+
+                {feedbackError && (
+                  <p role="alert" className="text-xs font-medium text-red-700">
+                    {feedbackError}
+                  </p>
+                )}
+
+                {feedbackSubmitted && (
+                  <div
+                    role="status"
+                    className="bg-emerald-50 border border-emerald-200 rounded-lg px-3.5 py-2.5 text-xs text-emerald-900"
+                  >
+                    피드백이 안전하게 접수되었습니다. 소중한 의견 감사합니다!
+                  </div>
+                )}
               </div>
 
-              {feedbackError && (
-                <p role="alert" className="text-xs font-medium text-red-700">
-                  {feedbackError}
-                </p>
-              )}
-
-              {feedbackSubmitted && (
-                <div
-                  role="status"
-                  className="bg-emerald-50 border border-emerald-200 rounded-lg px-3.5 py-2.5 text-xs text-emerald-900"
-                >
-                  피드백이 안전하게 접수되었습니다. 소중한 의견 감사합니다!
-                </div>
-              )}
-
-              <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-100">
+              {/* Pinned Action Footer (Always visible on mobile, even when keyboard opens) */}
+              <div className="shrink-0 flex items-center justify-end gap-2 px-4 py-3 sm:px-6 sm:py-3.5 border-t border-slate-200 bg-slate-50/90">
                 <button
                   type="button"
                   disabled={isSendingFeedback}
                   onClick={closeTrialNotice}
-                  className="px-4 py-2 text-xs font-medium bg-white border border-slate-300 text-slate-700 rounded-lg hover:bg-slate-50 transition-colors cursor-pointer"
+                  className="px-4 py-2.5 sm:py-2 text-xs font-medium bg-white border border-slate-300 text-slate-700 rounded-lg hover:bg-slate-50 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
                 >
                   닫기
                 </button>
                 <button
                   type="submit"
                   disabled={isSendingFeedback}
-                  className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold bg-emerald-700 text-white rounded-lg hover:bg-emerald-800 disabled:opacity-60 transition-colors cursor-pointer"
+                  className="flex-1 sm:flex-initial inline-flex items-center justify-center gap-1.5 px-4 py-2.5 sm:py-2 text-xs font-semibold bg-emerald-700 text-white rounded-lg hover:bg-emerald-800 disabled:opacity-60 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
                 >
                   <Send className="w-3.5 h-3.5" />
                   <span>{isSendingFeedback ? '전송 중...' : '피드백 하기'}</span>
