@@ -20,6 +20,16 @@ export function formatYM(ym: string): string {
   return `${y}년 ${Number(m)}월`;
 }
 
+export function getDaysInMonth(ym: string): number {
+  const [yStr, mStr] = ym.split('-');
+  const year = Number(yStr);
+  const month = Number(mStr);
+  if (!Number.isFinite(year) || !Number.isFinite(month) || month < 1 || month > 12) {
+    return 30;
+  }
+  return new Date(year, month, 0).getDate();
+}
+
 export function monthsUntilDate(fromYM: string, dateStr?: string): number | null {
   if (!dateStr || !/^\d{4}-\d{2}-\d{2}$/.test(dateStr)) return null;
   const [fy, fm] = fromYM.split('-').map(Number);

@@ -1,6 +1,7 @@
 import React from 'react';
 import {
   ArrowRight,
+  Award,
   BookOpen,
   CheckCircle2,
   Compass,
@@ -13,7 +14,9 @@ import {
 } from 'lucide-react';
 import { BIBLICAL_VERSES, MAJOR_GROUP_META, MAJOR_GROUP_ORDER } from '../data/defaults';
 import { MajorGroupKey, StewardshipAppState, TabKey } from '../types/stewardship';
-import { calculateSnowballSchedule, formatKRW, formatYM } from '../utils/finance';
+import { evaluateAccountBadges, getMoneyMapStepProgress } from '../utils/badges';
+import { calculateSnowballSchedule, formatKRW, formatYM, getDaysInMonth } from '../utils/finance';
+import { BadgeEmblem } from './BadgeEmblem';
 
 interface DashboardViewProps {
   state: StewardshipAppState;
@@ -30,6 +33,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
 }) => {
   const monthEntries = state.entries.filter((e) => e.date.startsWith(state.selectedMonth));
   const monthBudget = state.budgets[state.selectedMonth] || {};
+  const daysInMonth = getDaysInMonth(state.selectedMonth);
 
   const sumGroupActual = (group: MajorGroupKey) =>
     monthEntries.filter((e) => e.group === group).reduce((acc, e) => acc + e.amount, 0);
@@ -57,12 +61,10 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
     state.snowballMode
   );
 
-  // Compute Money Map milestones completion
-  const totalMilestones = state.moneyMap.reduce((acc, d) => acc + d.milestones.length, 0);
-  const completedMilestones = state.moneyMap.reduce(
-    (acc, d) => acc + d.milestones.filter((m) => m.completed).length,
-    0
-  );
+  // Evaluate account badges & Money Map completion consistently (including autoRules)
+  const badgeSummary = evaluateAccountBadges(state);
+  const totalMilestones = badgeSummary.moneyMapTotalCount;
+  const completedMilestones = badgeSummary.moneyMapDoneCount;
   const moneyMapProgress =
     totalMilestones > 0 ? Math.round((completedMilestones / totalMilestones) * 100) : 0;
 
@@ -277,8 +279,8 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             <div className="flex items-center justify-between mb-4">
               <div>
                 <h3 className="text-base font-semibold text-slate-900">최근 가계부 기록</h3>
-                <p className="text-xs text-slate-500 mt-0.5">
-                  30일 챌린지 기록 현황: 이번 달 총 {recordedDaysCount}일 / 30일 기록
+                <p className="text-xs text-slate-500 mt-0.5 font-mono-num">
+                  월간 기록 현황: 이번 달 총 {recordedDaysCount}일 / {daysInMonth}일 기록
                 </p>
               </div>
               <button
@@ -368,9 +370,11 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             </div>
             <div className="space-y-2.5">
               {state.moneyMap.map((dest) => {
-                const done = dest.milestones.filter((m) => m.completed).length;
-                const total = dest.milestones.length;
-                const isDone = done === total && total > 0;
+                const { done, total, isComplete: isDone } = getMoneyMapStepProgress(
+                  dest,
+                  state,
+                  badgeSummary.bestMonthDays
+                );
                 return (
                   <button
                     key={dest.step}
@@ -393,6 +397,120 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                 );
               })}
             </div>
+          </div>
+
+          {/* Stewardship Reward Badges Progress */}
+          <div className="bg-white border border-slate-200 rounded-xl p-6 space-y-4">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <Award
+                  className={`w-4 h-4 ${
+                    badgeSummary.medalTier === 'gold'
+                      ? 'text-yellow-600'
+                      : badgeSummary.medalTier === 'silver'
+                      ? 'text-slate-600'
+                      : badgeSummary.medalTier === 'bronze'
+                      ? 'text-[#9A4B1E]'
+                      : 'text-emerald-700'
+                  }`}
+                />
+                <h3 className="text-base font-semibold text-slate-900">나의 청지기 배지</h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => onNavigate('badges')}
+                className="text-xs font-medium text-emerald-700 hover:text-emerald-800 inline-flex items-center gap-1 cursor-pointer whitespace-nowrap shrink-0"
+              >
+                전체 보기 <ArrowRight className="w-3.5 h-3.5" />
+              </button>
+            </div>
+
+            <div className="space-y-2">
+              <div className="flex items-center justify-between text-xs">
+                <span className="text-slate-600">
+                  {badgeSummary.medalLabel} · {badgeSummary.earnedCount} / {badgeSummary.totalCount}종
+                </span>
+                <span
+                  className={`font-mono-num font-semibold ${
+                    badgeSummary.medalTier === 'gold'
+                      ? 'text-yellow-700'
+                      : badgeSummary.medalTier === 'silver'
+                      ? 'text-slate-700'
+                      : badgeSummary.medalTier === 'bronze'
+                      ? 'text-[#9A4B1E]'
+                      : 'text-emerald-700'
+                  }`}
+                >
+                  {badgeSummary.overallPct}%
+                </span>
+              </div>
+              <div className="w-full h-2 bg-slate-100 rounded-full overflow-hidden">
+                <div
+                  className={`h-full rounded-full transition-all ${
+                    badgeSummary.medalTier === 'gold'
+                      ? 'bg-yellow-500'
+                      : badgeSummary.medalTier === 'silver'
+                      ? 'bg-slate-500'
+                      : badgeSummary.medalTier === 'bronze'
+                      ? 'bg-[#B45E2A]'
+                      : 'bg-emerald-600'
+                  }`}
+                  style={{ width: `${badgeSummary.overallPct}%` }}
+                />
+              </div>
+              <p className="text-[11px] font-mono-num text-slate-500">
+                4개 동메달 · 8개 은메달 · 12개 금메달 ({badgeSummary.nextMedalHint})
+              </p>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-1.5 pt-1">
+              {badgeSummary.badges.map((badge) => (
+                <button
+                  key={badge.id}
+                  type="button"
+                  onClick={() => onNavigate('badges')}
+                  title={`${badge.title} (${badge.earned ? '획득 완료' : badge.progressLabel})`}
+                  className="cursor-pointer transition-transform hover:scale-105"
+                >
+                  <BadgeEmblem
+                    artwork={badge.artwork}
+                    earned={badge.earned}
+                    medalTier={badgeSummary.medalTier}
+                    size="sm"
+                  />
+                </button>
+              ))}
+            </div>
+
+            {badgeSummary.nextRecommended.length > 0 ? (
+              <div className="border-t border-slate-100 pt-3 space-y-2">
+                <p className="text-[11px] font-semibold text-slate-500">다음 도전 배지</p>
+                {badgeSummary.nextRecommended.slice(0, 2).map((nextBadge) => (
+                  <button
+                    key={nextBadge.id}
+                    type="button"
+                    onClick={() => onNavigate(nextBadge.targetTab)}
+                    className="w-full flex items-center justify-between gap-2 text-left px-2.5 py-2 rounded-lg border border-slate-200 hover:border-slate-300 hover:bg-slate-50 transition-colors cursor-pointer"
+                  >
+                    <div className="min-w-0">
+                      <p className="text-xs font-semibold text-slate-800 truncate">
+                        {nextBadge.title}
+                      </p>
+                      <p className="text-[11px] text-slate-500 truncate">
+                        {nextBadge.requirementText}
+                      </p>
+                    </div>
+                    <span className="text-xs font-mono-num font-semibold text-emerald-700 shrink-0">
+                      {nextBadge.progressLabel}
+                    </span>
+                  </button>
+                ))}
+              </div>
+            ) : (
+              <div className="border-t border-slate-100 pt-3 text-xs font-medium text-emerald-800">
+                모든 청지기 배지를 획득하셨습니다!
+              </div>
+            )}
           </div>
 
           {/* Stewardship Covenants & Adjustments */}

@@ -17,6 +17,7 @@ export type TabKey =
   | 'cards'
   | 'ownership'
   | 'pledge'
+  | 'badges'
   | 'scripture'
   | 'proposal'
   | 'users';

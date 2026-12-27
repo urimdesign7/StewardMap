@@ -1,15 +1,21 @@
 import React, { useState } from 'react';
-import { CheckCircle2, FileSignature, Plus, Printer, Trash2 } from 'lucide-react';
-import { OwnershipAsset, OwnershipDeedState } from '../types/stewardship';
+import { ArrowRight, CheckCircle2, FileSignature, Plus, Printer, Trash2 } from 'lucide-react';
+import { OwnershipAsset, OwnershipDeedState, TabKey } from '../types/stewardship';
+import { MedalTier } from '../utils/badges';
+import { BadgeEmblem } from './BadgeEmblem';
 
 interface OwnershipDeedViewProps {
   deed: OwnershipDeedState;
   onUpdateDeed: (next: OwnershipDeedState) => void;
+  onNavigate?: (tab: TabKey) => void;
+  medalTier?: MedalTier;
 }
 
 export const OwnershipDeedView: React.FC<OwnershipDeedViewProps> = ({
   deed,
   onUpdateDeed,
+  onNavigate,
+  medalTier = 'none',
 }) => {
   const [newCategory, setNewCategory] = useState('');
   const [newItemName, setNewItemName] = useState('');
@@ -86,6 +92,44 @@ export const OwnershipDeedView: React.FC<OwnershipDeedViewProps> = ({
             {deed.signed ? '서명 수정하기' : '소유권 양도 서명 확정'}
           </button>
         </div>
+      </div>
+
+      {/* Contextual Badge Banner */}
+      <div
+        className={`max-w-4xl mx-auto rounded-xl border px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3 no-print ${
+          deed.signed
+            ? 'bg-emerald-50/50 border-emerald-200'
+            : 'bg-white border-slate-200'
+        }`}
+      >
+        <div className="flex items-center gap-3 min-w-0">
+          <BadgeEmblem
+            artwork="deed"
+            earned={deed.signed}
+            medalTier={medalTier}
+            size="sm"
+          />
+          <div className="min-w-0">
+            <p className="text-xs font-semibold text-slate-900">
+              청지기 배지 · 주권 고백 (소유권 양도)
+            </p>
+            <p className="text-xs text-slate-600 truncate">
+              {deed.signed
+                ? `배지 획득 완료 · ${deed.signedAt ? `${deed.signedAt} 서명 확정` : '서명 확정됨'}`
+                : '하단의 소유권 양도 서명을 확정하면 첫 번째 청지기 배지를 획득합니다.'}
+            </p>
+          </div>
+        </div>
+        {onNavigate && (
+          <button
+            type="button"
+            onClick={() => onNavigate('badges')}
+            className="inline-flex items-center gap-1 text-xs font-semibold text-emerald-700 hover:text-emerald-800 whitespace-nowrap shrink-0 self-end sm:self-auto cursor-pointer"
+          >
+            <span>전체 배지 보기</span>
+            <ArrowRight className="w-3.5 h-3.5" />
+          </button>
+        )}
       </div>
 
       {/* Formal Covenant Paper */}

@@ -1,13 +1,22 @@
 import React from 'react';
-import { Check, CheckCircle2, Printer, ScrollText } from 'lucide-react';
-import { StewardshipPledgeState } from '../types/stewardship';
+import { ArrowRight, Check, CheckCircle2, Printer, ScrollText } from 'lucide-react';
+import { StewardshipPledgeState, TabKey } from '../types/stewardship';
+import { MedalTier } from '../utils/badges';
+import { BadgeEmblem } from './BadgeEmblem';
 
 interface PledgeViewProps {
   pledge: StewardshipPledgeState;
   onUpdatePledge: (next: StewardshipPledgeState) => void;
+  onNavigate?: (tab: TabKey) => void;
+  medalTier?: MedalTier;
 }
 
-export const PledgeView: React.FC<PledgeViewProps> = ({ pledge, onUpdatePledge }) => {
+export const PledgeView: React.FC<PledgeViewProps> = ({
+  pledge,
+  onUpdatePledge,
+  onNavigate,
+  medalTier = 'none',
+}) => {
   const toggleClause = (id: string) => {
     if (pledge.signed) return;
     onUpdatePledge({
@@ -64,6 +73,44 @@ export const PledgeView: React.FC<PledgeViewProps> = ({ pledge, onUpdatePledge }
             {pledge.signed ? '서약 내용 수정하기' : '청지기 서약 확정'}
           </button>
         </div>
+      </div>
+
+      {/* Contextual Badge Banner */}
+      <div
+        className={`max-w-4xl mx-auto rounded-xl border px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3 no-print ${
+          pledge.signed
+            ? 'bg-emerald-50/50 border-emerald-200'
+            : 'bg-white border-slate-200'
+        }`}
+      >
+        <div className="flex items-center gap-3 min-w-0">
+          <BadgeEmblem
+            artwork="pledge"
+            earned={pledge.signed}
+            medalTier={medalTier}
+            size="sm"
+          />
+          <div className="min-w-0">
+            <p className="text-xs font-semibold text-slate-900">
+              청지기 배지 · 신실한 청지기 서약
+            </p>
+            <p className="text-xs text-slate-600 truncate">
+              {pledge.signed
+                ? `배지 획득 완료 · ${pledge.signedAt ? `${pledge.signedAt} 서약 확정` : '서약 확정됨'}`
+                : `5대 실천 항목 확인(${checkedCount}/${pledge.clauses.length}) 후 서약을 확정하면 배지를 획득합니다.`}
+            </p>
+          </div>
+        </div>
+        {onNavigate && (
+          <button
+            type="button"
+            onClick={() => onNavigate('badges')}
+            className="inline-flex items-center gap-1 text-xs font-semibold text-emerald-700 hover:text-emerald-800 whitespace-nowrap shrink-0 self-end sm:self-auto cursor-pointer"
+          >
+            <span>전체 배지 보기</span>
+            <ArrowRight className="w-3.5 h-3.5" />
+          </button>
+        )}
       </div>
 
       {/* Formal Pledge Document */}

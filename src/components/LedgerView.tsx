@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
+  ArrowRight,
   CheckCircle2,
   Download,
   Edit3,
@@ -16,8 +17,11 @@ import {
   MajorGroupKey,
   PaymentMethod,
   StewardshipAppState,
+  TabKey,
 } from '../types/stewardship';
-import { downloadCSV, formatKRW, formatYM } from '../utils/finance';
+import { evaluateAccountBadges } from '../utils/badges';
+import { downloadCSV, formatKRW, formatYM, getDaysInMonth } from '../utils/finance';
+import { BadgeEmblem } from './BadgeEmblem';
 
 interface LedgerViewProps {
   state: StewardshipAppState;
@@ -29,6 +33,7 @@ interface LedgerViewProps {
   onDeleteAccount: (id: string) => void;
   initialShowForm?: boolean;
   prefillAmountRequest?: { amount: number; nonce: number } | null;
+  onNavigate?: (tab: TabKey) => void;
 }
 
 const PAYMENT_METHODS: PaymentMethod[] = [
@@ -57,6 +62,7 @@ export const LedgerView: React.FC<LedgerViewProps> = ({
   onDeleteAccount,
   initialShowForm = false,
   prefillAmountRequest = null,
+  onNavigate,
 }) => {
   const [subTab, setSubTab] = useState<'ledger' | 'accounts'>('ledger');
   const [groupFilter, setGroupFilter] = useState<'all' | MajorGroupKey>('all');
@@ -128,15 +134,20 @@ export const LedgerView: React.FC<LedgerViewProps> = ({
     [state.entries, state.selectedMonth]
   );
 
-  // 30-day matrix calculation
+  const daysInMonth = useMemo(
+    () => getDaysInMonth(state.selectedMonth),
+    [state.selectedMonth]
+  );
+
+  // Per-month daily matrix calculation (28/29/30/31 days)
   const dayStats = useMemo(() => {
     const map = new Map<number, { count: number; expense: number; income: number }>();
-    for (let d = 1; d <= 30; d++) {
+    for (let d = 1; d <= daysInMonth; d++) {
       map.set(d, { count: 0, expense: 0, income: 0 });
     }
     for (const entry of monthEntries) {
       const dayNum = Number(entry.date.split('-')[2]);
-      const clamped = dayNum >= 1 && dayNum <= 30 ? dayNum : 30;
+      const clamped = dayNum >= 1 && dayNum <= daysInMonth ? dayNum : daysInMonth;
       const prev = map.get(clamped) || { count: 0, expense: 0, income: 0 };
       prev.count += 1;
       if (entry.group === 'income') prev.income += entry.amount;
@@ -144,9 +155,14 @@ export const LedgerView: React.FC<LedgerViewProps> = ({
       map.set(clamped, prev);
     }
     return map;
-  }, [monthEntries]);
+  }, [monthEntries, daysInMonth]);
 
   const recordedDays = Array.from(dayStats.values()).filter((s) => s.count > 0).length;
+  const badgeSummary = useMemo(() => evaluateAccountBadges(state), [state]);
+  const ledgerMilestoneBadges = useMemo(
+    () => badgeSummary.badges.filter((b) => b.category === 'ledger'),
+    [badgeSummary.badges]
+  );
 
   const filteredEntries = useMemo(() => {
     return monthEntries
@@ -154,7 +170,7 @@ export const LedgerView: React.FC<LedgerViewProps> = ({
         if (groupFilter !== 'all' && e.group !== groupFilter) return false;
         if (selectedDayFilter !== null) {
           const d = Number(e.date.split('-')[2]);
-          if (selectedDayFilter === 30 ? d < 30 : d !== selectedDayFilter) return false;
+          if (d !== selectedDayFilter) return false;
         }
         if (searchQuery.trim()) {
           const q = searchQuery.toLowerCase();
@@ -328,7 +344,7 @@ export const LedgerView: React.FC<LedgerViewProps> = ({
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 mb-3">
               <div>
                 <h3 className="text-sm font-semibold text-slate-900">
-                  {formatYM(state.selectedMonth)} · 30일 청지기 가계부 기록 현황
+                  {formatYM(state.selectedMonth)} · 월간 가계부 기록 현황 ({daysInMonth}일)
                 </h3>
                 <p className="text-xs text-slate-500">
                   날짜 칸을 클릭하면 해당 날짜 내역만 필터링하거나 바로 새 내역을 입력할 수 있습니다.
@@ -336,7 +352,7 @@ export const LedgerView: React.FC<LedgerViewProps> = ({
               </div>
               <div className="flex items-center gap-3 text-xs">
                 <span className="font-mono-num font-semibold text-emerald-700">
-                  {recordedDays} / 30일 기록 완료
+                  {recordedDays} / {daysInMonth}일 기록 완료
                 </span>
                 {selectedDayFilter !== null && (
                   <button
@@ -350,8 +366,16 @@ export const LedgerView: React.FC<LedgerViewProps> = ({
               </div>
             </div>
 
-            <div className="grid grid-cols-6 sm:grid-cols-[repeat(15,minmax(0,1fr))] gap-1.5">
-              {Array.from({ length: 30 }, (_, idx) => idx + 1).map((dayNum) => {
+            <div
+              className={`grid grid-cols-6 gap-1.5 ${
+                daysInMonth >= 31
+                  ? 'sm:grid-cols-[repeat(16,minmax(0,1fr))]'
+                  : daysInMonth <= 28
+                  ? 'sm:grid-cols-[repeat(14,minmax(0,1fr))]'
+                  : 'sm:grid-cols-[repeat(15,minmax(0,1fr))]'
+              }`}
+            >
+              {Array.from({ length: daysInMonth }, (_, idx) => idx + 1).map((dayNum) => {
                 const stat = dayStats.get(dayNum)!;
                 const hasEntry = stat.count > 0;
                 const isSelected = selectedDayFilter === dayNum;
@@ -379,6 +403,58 @@ export const LedgerView: React.FC<LedgerViewProps> = ({
                   </button>
                 );
               })}
+            </div>
+
+            {/* 30-Day Ledger Badge Milestones */}
+            <div className="mt-4 pt-3.5 border-t border-slate-100 space-y-2.5">
+              <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                <span className="font-semibold text-slate-700">
+                  30일 가계부 배지 보상 · 최고 기록 {badgeSummary.bestMonthDays}/30일
+                </span>
+                {onNavigate && (
+                  <button
+                    type="button"
+                    onClick={() => onNavigate('badges')}
+                    className="inline-flex items-center gap-1 font-semibold text-emerald-700 hover:text-emerald-800 cursor-pointer whitespace-nowrap shrink-0"
+                  >
+                    <span>전체 배지 보기</span>
+                    <ArrowRight className="w-3.5 h-3.5" />
+                  </button>
+                )}
+              </div>
+              <div className="grid grid-cols-2 lg:grid-cols-4 gap-2">
+                {ledgerMilestoneBadges.map((badge) => (
+                  <div
+                    key={badge.id}
+                    className={`flex items-center gap-2.5 px-3 py-2 rounded-lg border ${
+                      badge.earned
+                        ? 'bg-emerald-50/50 border-emerald-200'
+                        : 'bg-slate-50/70 border-slate-200'
+                    }`}
+                  >
+                    <BadgeEmblem
+                      artwork={badge.artwork}
+                      earned={badge.earned}
+                      medalTier={badgeSummary.medalTier}
+                      size="sm"
+                    />
+                    <div className="min-w-0">
+                      <p className="text-xs font-semibold text-slate-900 truncate">
+                        {badge.title}
+                      </p>
+                      <p
+                        className={`text-[11px] font-mono-num truncate ${
+                          badge.earned ? 'text-emerald-700 font-medium' : 'text-slate-500'
+                        }`}
+                      >
+                        {badge.earned
+                          ? badge.earnedDetail || '획득 완료'
+                          : `${badge.progressLabel} 진행`}
+                      </p>
+                    </div>
+                  </div>
+                ))}
+              </div>
             </div>
           </div>
 

@@ -1,7 +1,13 @@
-import React, { useState } from 'react';
-import { Check, Compass, Plus, RotateCcw, Trash2 } from 'lucide-react';
+import React, { useMemo, useState } from 'react';
+import { ArrowRight, Check, Compass, Plus, RotateCcw, Trash2 } from 'lucide-react';
 import { MoneyMapDestination, StewardshipAppState, TabKey } from '../types/stewardship';
-import { formatKRW } from '../utils/finance';
+import {
+  evaluateAccountBadges,
+  getMoneyMapStepProgress,
+  isMoneyMapMilestoneDone,
+} from '../utils/badges';
+import { formatKRW, getDaysInMonth } from '../utils/finance';
+import { BadgeEmblem } from './BadgeEmblem';
 
 interface MoneyMapViewProps {
   state: StewardshipAppState;
@@ -21,22 +27,11 @@ export const MoneyMapView: React.FC<MoneyMapViewProps> = ({
   const [newMilestoneDesc, setNewMilestoneDesc] = useState('');
 
   const totalDebt = state.debts.reduce((acc, d) => acc + d.balance, 0);
-  const hasBudget = Object.values(state.budgets[state.selectedMonth] || {}).some((v) => v > 0);
+  const daysInMonth = getDaysInMonth(state.selectedMonth);
+  const badgeSummary = useMemo(() => evaluateAccountBadges(state), [state]);
 
-  const isAutoCompleted = (rule?: string): boolean | null => {
-    if (!rule) return null;
-    if (rule === 'deed_signed') return state.ownershipDeed.signed;
-    if (rule === 'pledge_signed') return state.stewardshipPledge.signed;
-    if (rule === 'ledger_30_days') return recordedDaysCount >= 30;
-    if (rule === 'budget_created') return hasBudget;
-    if (rule === 'no_debt') return state.debts.length > 0 && totalDebt === 0;
-    return null;
-  };
-
-  const getEffectiveDone = (m: MoneyMapDestination['milestones'][number]) => {
-    const auto = isAutoCompleted(m.autoRule);
-    return auto !== null ? auto : m.completed;
-  };
+  const getEffectiveDone = (m: MoneyMapDestination['milestones'][number]) =>
+    isMoneyMapMilestoneDone(m, state, badgeSummary.bestMonthDays);
 
   const toggleMilestone = (step: number, milestoneId: string) => {
     const next = state.moneyMap.map((dest) => {
@@ -147,9 +142,9 @@ export const MoneyMapView: React.FC<MoneyMapViewProps> = ({
         </div>
 
         <div className="bg-white border border-slate-200 rounded-xl p-4">
-          <p className="text-xs text-slate-500">목적지 1 · 30일 가계부 기록</p>
+          <p className="text-xs text-slate-500">목적지 1 · 월간 가계부 기록</p>
           <p className="text-sm font-semibold text-slate-900 mt-1 font-mono-num">
-            {recordedDaysCount}일 / 30일 기록됨
+            {recordedDaysCount}일 / {daysInMonth}일 기록됨
           </p>
           <button
             type="button"
@@ -188,10 +183,12 @@ export const MoneyMapView: React.FC<MoneyMapViewProps> = ({
         {/* Stepper List */}
         <div className="lg:col-span-5 space-y-2.5">
           {state.moneyMap.map((dest) => {
-            const doneCount = dest.milestones.filter((m) => getEffectiveDone(m)).length;
-            const totalCount = dest.milestones.length;
+            const { done: doneCount, total: totalCount, isComplete: allDone } =
+              getMoneyMapStepProgress(dest, state, badgeSummary.bestMonthDays);
             const isSelected = dest.step === activeStep;
-            const allDone = doneCount === totalCount && totalCount > 0;
+            const stepBadge = badgeSummary.badges.find(
+              (b) => b.id === `moneymap_step_${dest.step}`
+            );
 
             return (
               <button
@@ -205,16 +202,32 @@ export const MoneyMapView: React.FC<MoneyMapViewProps> = ({
                 }`}
               >
                 <div className="flex items-start justify-between gap-3">
-                  <div>
+                  <div className="min-w-0">
                     <div className="flex items-center gap-2 text-xs font-medium text-slate-500">
                       <span>STEP {dest.step}</span>
                       <span>·</span>
-                      <span>{dest.scriptureRef}</span>
+                      <span className="truncate">{dest.scriptureRef}</span>
+                      {allDone && (
+                        <>
+                          <span>·</span>
+                          <span className="text-emerald-700 font-semibold whitespace-nowrap">
+                            배지 획득
+                          </span>
+                        </>
+                      )}
                     </div>
                     <h3 className="text-base font-semibold text-slate-900 mt-1">{dest.title}</h3>
                     <p className="text-xs text-slate-600 mt-1 leading-relaxed">{dest.subtitle}</p>
                   </div>
-                  <div className="shrink-0 text-right">
+                  <div className="shrink-0 flex flex-col items-end gap-1.5">
+                    {stepBadge && (
+                      <BadgeEmblem
+                        artwork={stepBadge.artwork}
+                        earned={stepBadge.earned}
+                        medalTier={badgeSummary.medalTier}
+                        size="sm"
+                      />
+                    )}
                     <span
                       className={`text-xs font-mono-num font-semibold ${
                         allDone ? 'text-emerald-700' : 'text-slate-700'
@@ -231,16 +244,60 @@ export const MoneyMapView: React.FC<MoneyMapViewProps> = ({
 
         {/* Active Destination Detail */}
         <div className="lg:col-span-7 bg-white border border-slate-200 rounded-xl p-6 space-y-6">
-          <div className="border-b border-slate-200 pb-4 flex items-start justify-between gap-4">
-            <div>
-              <div className="flex items-center gap-2 text-xs font-medium text-emerald-700">
-                <Compass className="w-4 h-4" />
-                <span>{selectedDest.scriptureRef}</span>
+          {(() => {
+            const activeStepBadge = badgeSummary.badges.find(
+              (b) => b.id === `moneymap_step_${selectedDest.step}`
+            );
+            return (
+              <div className="border-b border-slate-200 pb-4 flex flex-col sm:flex-row sm:items-start justify-between gap-4">
+                <div>
+                  <div className="flex items-center gap-2 text-xs font-medium text-emerald-700">
+                    <Compass className="w-4 h-4" />
+                    <span>{selectedDest.scriptureRef}</span>
+                  </div>
+                  <h3 className="text-xl font-bold text-slate-900 mt-1">{selectedDest.title}</h3>
+                  <p className="text-sm text-slate-600 mt-1">{selectedDest.subtitle}</p>
+                </div>
+                {activeStepBadge && (
+                  <button
+                    type="button"
+                    onClick={() => onNavigate('badges')}
+                    className={`flex items-center gap-2.5 px-3 py-2 rounded-lg border text-left shrink-0 transition-colors cursor-pointer ${
+                      activeStepBadge.earned
+                        ? 'bg-emerald-50/70 border-emerald-200 hover:bg-emerald-50'
+                        : 'bg-slate-50 border-slate-200 hover:bg-slate-100'
+                    }`}
+                  >
+                    <BadgeEmblem
+                      artwork={activeStepBadge.artwork}
+                      earned={activeStepBadge.earned}
+                      medalTier={badgeSummary.medalTier}
+                      size="sm"
+                    />
+                    <div>
+                      <p className="text-xs font-semibold text-slate-900">
+                        {selectedDest.step}단계 배지
+                      </p>
+                      <p
+                        className={`text-[11px] font-mono-num flex items-center gap-1 ${
+                          activeStepBadge.earned
+                            ? 'text-emerald-700 font-semibold'
+                            : 'text-slate-500'
+                        }`}
+                      >
+                        <span>
+                          {activeStepBadge.earned
+                            ? '획득 완료'
+                            : `${activeStepBadge.progressLabel} 완료`}
+                        </span>
+                        <ArrowRight className="w-3 h-3" />
+                      </p>
+                    </div>
+                  </button>
+                )}
               </div>
-              <h3 className="text-xl font-bold text-slate-900 mt-1">{selectedDest.title}</h3>
-              <p className="text-sm text-slate-600 mt-1">{selectedDest.subtitle}</p>
-            </div>
-          </div>
+            );
+          })()}
 
           {/* Checklist */}
           <div className="space-y-3">

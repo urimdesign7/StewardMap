@@ -12,6 +12,7 @@ import {
 } from 'firebase/auth';
 import {
   AlertTriangle,
+  Award,
   Ban,
   BookOpen,
   Calculator,
@@ -40,6 +41,8 @@ import {
   Users,
   X,
 } from 'lucide-react';
+import { BadgesView } from './components/BadgesView';
+import { BadgeUnlockModal } from './components/BadgeUnlockModal';
 import { BudgetView } from './components/BudgetView';
 import { CalculatorModal } from './components/CalculatorModal';
 import { CardUsageView } from './components/CardUsageView';
@@ -101,13 +104,13 @@ import {
   UserAccountStatus,
   VerseMemo,
 } from './types/stewardship';
+import { BadgeStatus, evaluateAccountBadges } from './utils/badges';
 import { formatYM } from './utils/finance';
 
 type NavGroupKey =
   | '재정 관리'
   | '별도 카드 관리'
   | '청지기 결단 및 말씀'
-  | '제안서 및 산출물'
   | '관리자 메뉴';
 
 const NAV_GROUPS: NavGroupKey[] = [
@@ -115,7 +118,6 @@ const NAV_GROUPS: NavGroupKey[] = [
   '별도 카드 관리',
   '청지기 결단 및 말씀',
   '관리자 메뉴',
-  '제안서 및 산출물',
 ];
 
 const NAV_ITEMS: {
@@ -133,9 +135,10 @@ const NAV_ITEMS: {
   { key: 'cards', label: '카드 사용현황 · 월별 추이', group: '별도 카드 관리', icon: CreditCard },
   { key: 'ownership', label: '소유권 양도서', group: '청지기 결단 및 말씀', icon: FileSignature },
   { key: 'pledge', label: '청지기 서약서', group: '청지기 결단 및 말씀', icon: ScrollText },
+  { key: 'badges', label: '청지기 배지 · 보상', group: '청지기 결단 및 말씀', icon: Award },
   { key: 'scripture', label: '재정관련 말씀', group: '청지기 결단 및 말씀', icon: BookOpen },
   { key: 'users', label: '사용자 관리', group: '관리자 메뉴', icon: Users, adminOnly: true },
-  { key: 'proposal', label: '개발 제안서 PPT', group: '제안서 및 산출물', icon: Presentation, adminOnly: true },
+  { key: 'proposal', label: '개발 제안서 PPT', group: '관리자 메뉴', icon: Presentation, adminOnly: true },
 ];
 
 function isUrimdayEmail(email: string | null | undefined): boolean {
@@ -234,8 +237,11 @@ export default function App() {
   const [isSendingFeedback, setIsSendingFeedback] = useState(false);
   const [feedbackError, setFeedbackError] = useState<string | null>(null);
   const [feedbackSubmitted, setFeedbackSubmitted] = useState(false);
+  const [badgeCelebrationQueue, setBadgeCelebrationQueue] = useState<BadgeStatus[]>([]);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const debounceTimersRef = useRef<Record<string, ReturnType<typeof setTimeout>>>({});
+  const badgeSeededUidRef = useRef<string | null>(null);
+  const shownBadgeIdsRef = useRef<Set<string>>(new Set());
 
   const clearPendingDebounces = () => {
     for (const timer of Object.values(debounceTimersRef.current)) {
@@ -494,6 +500,72 @@ export default function App() {
     }
     return days.size;
   }, [state.entries, state.selectedMonth]);
+
+  // Evaluate account-scoped stewardship badges
+  const badgeSummary = useMemo(() => evaluateAccountBadges(state), [state]);
+
+  const getBadgeStorageKey = (accountUid: string) => `stewardship_seen_badges_${accountUid}`;
+
+  const acknowledgeBadgeIds = (accountUid: string, idsToAck: string[]) => {
+    if (idsToAck.length === 0) return;
+    for (const id of idsToAck) {
+      shownBadgeIdsRef.current.add(id);
+    }
+    try {
+      const storageKey = getBadgeStorageKey(accountUid);
+      const raw = window.localStorage.getItem(storageKey);
+      const prevSeen: string[] = raw ? (JSON.parse(raw) as string[]) : [];
+      const merged = Array.from(new Set([...prevSeen, ...idsToAck]));
+      window.localStorage.setItem(storageKey, JSON.stringify(merged));
+    } catch {
+      // Ignore storage quota / privacy mode errors
+    }
+  };
+
+  useEffect(() => {
+    if (!user || !isEmailVerified || cloudLoading) {
+      if (!user) {
+        badgeSeededUidRef.current = null;
+        shownBadgeIdsRef.current.clear();
+        setBadgeCelebrationQueue([]);
+      }
+      return;
+    }
+
+    const storageKey = getBadgeStorageKey(user.uid);
+    const earnedBadges = badgeSummary.badges.filter((b) => b.earned);
+    const earnedIds = earnedBadges.map((b) => b.id);
+
+    try {
+      const raw = window.localStorage.getItem(storageKey);
+      if (badgeSeededUidRef.current !== user.uid) {
+        badgeSeededUidRef.current = user.uid;
+        const prevSeen: string[] = raw ? (JSON.parse(raw) as string[]) : [];
+        // Append-only merge on initial hydration so already-earned badges never re-trigger
+        const merged = Array.from(new Set([...prevSeen, ...earnedIds]));
+        window.localStorage.setItem(storageKey, JSON.stringify(merged));
+        shownBadgeIdsRef.current = new Set(merged);
+        return;
+      }
+
+      const prevSeen: string[] = raw ? (JSON.parse(raw) as string[]) : [];
+      const seenSet = new Set([...prevSeen, ...shownBadgeIdsRef.current]);
+      const newlyEarned = earnedBadges.filter((b) => !seenSet.has(b.id));
+
+      if (newlyEarned.length > 0) {
+        for (const badge of newlyEarned) {
+          shownBadgeIdsRef.current.add(badge.id);
+        }
+        setBadgeCelebrationQueue((prev) => {
+          const existingIds = new Set(prev.map((item) => item.id));
+          const toAdd = newlyEarned.filter((item) => !existingIds.has(item.id));
+          return toAdd.length > 0 ? [...prev, ...toAdd] : prev;
+        });
+      }
+    } catch {
+      // Ignore storage quota / privacy mode errors
+    }
+  }, [badgeSummary, cloudLoading, isEmailVerified, user]);
 
   // Throw async Firestore errors into React ErrorBoundary
   if (fatalError) {
@@ -979,7 +1051,16 @@ export default function App() {
                               isActive ? 'text-emerald-700' : 'text-slate-400'
                             }`}
                           />
-                          <span className="truncate">{item.label}</span>
+                          <span className="truncate flex-1 text-left">{item.label}</span>
+                          {item.key === 'badges' && (
+                            <span
+                              className={`text-[11px] font-mono-num shrink-0 ${
+                                isActive ? 'text-emerald-700 font-semibold' : 'text-slate-400'
+                              }`}
+                            >
+                              {badgeSummary.earnedCount}/{badgeSummary.totalCount}
+                            </span>
+                          )}
                         </button>
                       );
                     })}
@@ -1140,7 +1221,16 @@ export default function App() {
                     }`}
                   >
                     <Icon className="w-4 h-4 shrink-0" />
-                    <span>{item.label}</span>
+                    <span className="flex-1 text-left truncate">{item.label}</span>
+                    {item.key === 'badges' && (
+                      <span
+                        className={`text-[11px] font-mono-num shrink-0 ${
+                          isActive ? 'text-emerald-700 font-semibold' : 'text-slate-400'
+                        }`}
+                      >
+                        {badgeSummary.earnedCount}/{badgeSummary.totalCount}
+                      </span>
+                    )}
                   </button>
                 );
               })}
@@ -1252,6 +1342,24 @@ export default function App() {
               <span>필독</span>
             </button>
 
+            <button
+              type="button"
+              onClick={() => handleNavigate('badges')}
+              aria-label={`청지기 배지 보기 (${badgeSummary.medalLabel}, ${badgeSummary.earnedCount}/${badgeSummary.totalCount})`}
+              title={`${badgeSummary.medalLabel} · ${badgeSummary.earnedCount}/${badgeSummary.totalCount}종 (${badgeSummary.nextMedalHint})`}
+              className={`inline-flex items-center justify-center p-2 rounded-lg border transition-colors shrink-0 cursor-pointer ${
+                badgeSummary.medalTier === 'gold'
+                  ? 'border-yellow-400 bg-yellow-50 text-yellow-600 hover:bg-yellow-100/80'
+                  : badgeSummary.medalTier === 'silver'
+                  ? 'border-slate-300 bg-slate-100 text-slate-600 hover:bg-slate-200/80'
+                  : badgeSummary.medalTier === 'bronze'
+                  ? 'border-[#D9A789] bg-[#FBF0E8] text-[#9A4B1E] hover:bg-[#F5E1D2]'
+                  : 'border-slate-200 bg-slate-50 text-slate-400 hover:text-slate-600 hover:bg-slate-100'
+              }`}
+            >
+              <Award className="w-4 h-4 shrink-0" />
+            </button>
+
             <div className="flex items-center gap-1.5 bg-slate-50 border border-slate-300 rounded-lg px-2.5 py-1.5">
               <Calendar className="w-3.5 h-3.5 text-slate-500 hidden sm:block" />
               <input
@@ -1330,6 +1438,7 @@ export default function App() {
               onDeleteAccount={handleDeleteAccount}
               initialShowForm={ledgerOpenFormOnVisit}
               prefillAmountRequest={prefillAmountRequest}
+              onNavigate={handleNavigate}
             />
           )}
 
@@ -1369,6 +1478,8 @@ export default function App() {
             <OwnershipDeedView
               deed={state.ownershipDeed}
               onUpdateDeed={handleUpdateDeed}
+              onNavigate={handleNavigate}
+              medalTier={badgeSummary.medalTier}
             />
           )}
 
@@ -1376,6 +1487,16 @@ export default function App() {
             <PledgeView
               pledge={state.stewardshipPledge}
               onUpdatePledge={handleUpdatePledge}
+              onNavigate={handleNavigate}
+              medalTier={badgeSummary.medalTier}
+            />
+          )}
+
+          {activeTab === 'badges' && (
+            <BadgesView
+              state={state}
+              accountName={user.displayName || undefined}
+              onNavigate={handleNavigate}
             />
           )}
 
@@ -1619,6 +1740,31 @@ export default function App() {
           </div>
         </div>
       )}
+
+      {/* Badge Unlock Celebration Modal */}
+      <BadgeUnlockModal
+        badge={badgeCelebrationQueue[0] ?? null}
+        medalTier={badgeSummary.medalTier}
+        medalLabel={badgeSummary.medalLabel}
+        earnedCount={badgeSummary.earnedCount}
+        totalCount={badgeSummary.totalCount}
+        remainingInQueue={Math.max(0, badgeCelebrationQueue.length - 1)}
+        onConfirmClose={() => {
+          const current = badgeCelebrationQueue[0];
+          if (current) {
+            acknowledgeBadgeIds(uid, [current.id]);
+          }
+          setBadgeCelebrationQueue((prev) => prev.slice(1));
+        }}
+        onViewAllBadges={() => {
+          acknowledgeBadgeIds(
+            uid,
+            badgeCelebrationQueue.map((item) => item.id)
+          );
+          setBadgeCelebrationQueue([]);
+          handleNavigate('badges');
+        }}
+      />
 
       {/* Calculator Popup */}
       <CalculatorModal
