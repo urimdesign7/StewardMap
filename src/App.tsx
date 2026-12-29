@@ -65,6 +65,7 @@ import {
   cloudAddAdjustment,
   cloudAddCardUsage,
   cloudAddDebt,
+  cloudAddEntriesBatch,
   cloudAddEntry,
   cloudCheckAdminGrant,
   cloudDeleteAccountCascade,
@@ -694,6 +695,12 @@ export default function App() {
   const handleAddEntry = (entry: Omit<LedgerEntry, 'id'>) => {
     runCloud(() => cloudAddEntry(uid, entry));
     showToast('가계부 내역이 Firestore에 저장되었습니다.');
+  };
+
+  const handleAddEntriesBatch = (entries: Omit<LedgerEntry, 'id'>[]) => {
+    if (entries.length === 0) return;
+    runCloud(() => cloudAddEntriesBatch(uid, entries));
+    showToast(`반복 가계부 내역 ${entries.length}건이 Firestore에 저장되었습니다.`);
   };
 
   const handleUpdateEntry = (entry: LedgerEntry) => {
@@ -1431,6 +1438,7 @@ export default function App() {
             <LedgerView
               state={state}
               onAddEntry={handleAddEntry}
+              onAddEntriesBatch={handleAddEntriesBatch}
               onUpdateEntry={handleUpdateEntry}
               onDeleteEntry={handleDeleteEntry}
               onAddAccount={handleAddAccount}

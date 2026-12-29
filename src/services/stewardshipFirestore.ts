@@ -840,6 +840,30 @@ export async function cloudAddEntry(uid: string, entry: Omit<LedgerEntry, 'id'>)
   }
 }
 
+export async function cloudAddEntriesBatch(uid: string, entries: Omit<LedgerEntry, 'id'>[]) {
+  if (entries.length === 0) return;
+  const baseTs = Date.now();
+  const path = `users/${uid}/entries`;
+  try {
+    const CHUNK_SIZE = 400;
+    for (let start = 0; start < entries.length; start += CHUNK_SIZE) {
+      const chunk = entries.slice(start, start + CHUNK_SIZE);
+      const batch = writeBatch(db);
+      chunk.forEach((entry, offset) => {
+        const idx = start + offset;
+        const id = sanitizeId(`entry-${baseTs}-${idx}`, 'entry');
+        batch.set(
+          doc(db, 'users', uid, 'entries', id),
+          buildEntryCreatePayload(uid, { ...entry, id })
+        );
+      });
+      await batch.commit();
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, path);
+  }
+}
+
 export async function cloudUpdateEntry(uid: string, entry: LedgerEntry) {
   const id = sanitizeId(entry.id, 'entry');
   const path = `users/${uid}/entries/${id}`;

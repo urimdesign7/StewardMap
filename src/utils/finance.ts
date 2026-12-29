@@ -30,6 +30,62 @@ export function getDaysInMonth(ym: string): number {
   return new Date(year, month, 0).getDate();
 }
 
+export function addMonthsToDate(dateStr: string, monthsToAdd: number): string {
+  const [yStr, mStr, dStr] = dateStr.split('-');
+  const startYear = Number(yStr);
+  const startMonth = Number(mStr);
+  const anchorDay = Number(dStr);
+  if (!startYear || !startMonth || !anchorDay) return dateStr;
+
+  const targetMonthDate = new Date(startYear, startMonth - 1 + monthsToAdd, 1);
+  const ty = targetMonthDate.getFullYear();
+  const tm = targetMonthDate.getMonth() + 1;
+  const maxDays = new Date(ty, tm, 0).getDate();
+  const clampedDay = Math.min(anchorDay, maxDays);
+
+  return `${ty}-${String(tm).padStart(2, '0')}-${String(clampedDay).padStart(2, '0')}`;
+}
+
+export type RecurringFrequency = 'monthly' | 'weekly';
+
+export function generateRecurringDates(
+  startDate: string,
+  endDate: string,
+  frequency: RecurringFrequency = 'monthly',
+  maxOccurrences = 60
+): string[] {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(startDate) || !/^\d{4}-\d{2}-\d{2}$/.test(endDate)) {
+    return startDate ? [startDate] : [];
+  }
+  if (endDate < startDate) return [];
+
+  const [sy, sm, sd] = startDate.split('-').map(Number);
+  const results: string[] = [];
+
+  for (let i = 0; i < maxOccurrences; i++) {
+    let candidate = '';
+    if (frequency === 'monthly') {
+      const target = new Date(sy, sm - 1 + i, 1);
+      const ty = target.getFullYear();
+      const tm = target.getMonth() + 1;
+      const maxDays = new Date(ty, tm, 0).getDate();
+      const day = Math.min(sd, maxDays);
+      candidate = `${ty}-${String(tm).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+    } else {
+      const target = new Date(sy, sm - 1, sd + i * 7);
+      const ty = target.getFullYear();
+      const tm = target.getMonth() + 1;
+      const td = target.getDate();
+      candidate = `${ty}-${String(tm).padStart(2, '0')}-${String(td).padStart(2, '0')}`;
+    }
+
+    if (candidate > endDate) break;
+    results.push(candidate);
+  }
+
+  return results;
+}
+
 export function monthsUntilDate(fromYM: string, dateStr?: string): number | null {
   if (!dateStr || !/^\d{4}-\d{2}-\d{2}$/.test(dateStr)) return null;
   const [fy, fm] = fromYM.split('-').map(Number);

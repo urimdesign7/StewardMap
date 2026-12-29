@@ -1,11 +1,11 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
-  ArrowRight,
   CheckCircle2,
   Download,
   Edit3,
   Plus,
+  Repeat,
   Search,
   Trash2,
   X,
@@ -20,12 +20,21 @@ import {
   TabKey,
 } from '../types/stewardship';
 import { evaluateAccountBadges } from '../utils/badges';
-import { downloadCSV, formatKRW, formatYM, getDaysInMonth } from '../utils/finance';
+import {
+  addMonthsToDate,
+  downloadCSV,
+  formatKRW,
+  formatYM,
+  generateRecurringDates,
+  getDaysInMonth,
+  RecurringFrequency,
+} from '../utils/finance';
 import { BadgeEmblem } from './BadgeEmblem';
 
 interface LedgerViewProps {
   state: StewardshipAppState;
   onAddEntry: (entry: Omit<LedgerEntry, 'id'>) => void;
+  onAddEntriesBatch?: (entries: Omit<LedgerEntry, 'id'>[]) => void;
   onUpdateEntry: (entry: LedgerEntry) => void;
   onDeleteEntry: (id: string) => void;
   onAddAccount: (account: Omit<AccountCategory, 'id' | 'order'>) => void;
@@ -55,6 +64,7 @@ function getTodayDateString(): string {
 export const LedgerView: React.FC<LedgerViewProps> = ({
   state,
   onAddEntry,
+  onAddEntriesBatch,
   onUpdateEntry,
   onDeleteEntry,
   onAddAccount,
@@ -92,6 +102,11 @@ export const LedgerView: React.FC<LedgerViewProps> = ({
   const [amountStr, setAmountStr] = useState('');
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>('체크카드');
   const [memo, setMemo] = useState('');
+  const [isRecurring, setIsRecurring] = useState(false);
+  const [repeatFrequency, setRepeatFrequency] = useState<RecurringFrequency>('monthly');
+  const [repeatEndDate, setRepeatEndDate] = useState<string>(() =>
+    addMonthsToDate(getTodayDateString(), 11)
+  );
 
   useEffect(() => {
     if (prefillAmountRequest && prefillAmountRequest.amount > 0) {
@@ -192,9 +207,15 @@ export const LedgerView: React.FC<LedgerViewProps> = ({
     if (firstAcct) setAccountId(firstAcct.id);
   };
 
+  const recurringDates = useMemo(() => {
+    if (!isRecurring || editingId) return [];
+    return generateRecurringDates(date, repeatEndDate, repeatFrequency, 60);
+  }, [isRecurring, editingId, date, repeatEndDate, repeatFrequency]);
+
   const resetForm = () => {
+    const today = getTodayDateString();
     setEditingId(null);
-    setDate(getTodayDateString());
+    setDate(today);
     setGroup('living');
     const firstLiving = activeAccounts.find((a) => a.group === 'living');
     setAccountId(firstLiving?.id || '');
@@ -202,6 +223,9 @@ export const LedgerView: React.FC<LedgerViewProps> = ({
     setAmountStr('');
     setPaymentMethod('체크카드');
     setMemo('');
+    setIsRecurring(false);
+    setRepeatFrequency('monthly');
+    setRepeatEndDate(addMonthsToDate(today, 11));
   };
 
   const handleSubmitEntry = (e: React.FormEvent) => {
@@ -220,6 +244,29 @@ export const LedgerView: React.FC<LedgerViewProps> = ({
         paymentMethod,
         memo: memo.trim() || undefined,
       });
+    } else if (isRecurring) {
+      if (recurringDates.length === 0) return;
+      const baseMemo = memo.trim();
+      const entriesToCreate: Omit<LedgerEntry, 'id'>[] = recurringDates.map((d, idx) => ({
+        date: d,
+        group,
+        accountId,
+        description: description.trim(),
+        amount: numericAmount,
+        paymentMethod,
+        memo:
+          baseMemo ||
+          (recurringDates.length > 1
+            ? `반복 입력 (${idx + 1}/${recurringDates.length})`
+            : undefined),
+      }));
+      if (onAddEntriesBatch) {
+        onAddEntriesBatch(entriesToCreate);
+      } else {
+        for (const item of entriesToCreate) {
+          onAddEntry(item);
+        }
+      }
     } else {
       onAddEntry({
         date,
@@ -244,6 +291,7 @@ export const LedgerView: React.FC<LedgerViewProps> = ({
     setAmountStr(String(entry.amount));
     setPaymentMethod(entry.paymentMethod);
     setMemo(entry.memo || '');
+    setIsRecurring(false);
     setShowForm(true);
   };
 
@@ -350,15 +398,40 @@ export const LedgerView: React.FC<LedgerViewProps> = ({
                   날짜 칸을 클릭하면 해당 날짜 내역만 필터링하거나 바로 새 내역을 입력할 수 있습니다.
                 </p>
               </div>
-              <div className="flex items-center gap-3 text-xs">
-                <span className="font-mono-num font-semibold text-emerald-700">
+              <div className="flex flex-wrap items-center gap-2.5 text-xs">
+                <div
+                  className="inline-flex items-center gap-1"
+                  aria-label="가계부 기록 메달 현황"
+                >
+                  {ledgerMilestoneBadges.map((badge) => (
+                    <button
+                      key={badge.id}
+                      type="button"
+                      onClick={() => onNavigate?.('badges')}
+                      title={`${badge.title} · ${
+                        badge.earned
+                          ? badge.earnedDetail || '획득 완료'
+                          : `${badge.progressLabel} 진행`
+                      }`}
+                      className="cursor-pointer transition-transform hover:scale-105 shrink-0"
+                    >
+                      <BadgeEmblem
+                        artwork={badge.artwork}
+                        earned={badge.earned}
+                        medalTier={badgeSummary.medalTier}
+                        size="sm"
+                      />
+                    </button>
+                  ))}
+                </div>
+                <span className="font-mono-num font-semibold text-emerald-700 whitespace-nowrap">
                   {recordedDays} / {daysInMonth}일 기록 완료
                 </span>
                 {selectedDayFilter !== null && (
                   <button
                     type="button"
                     onClick={() => setSelectedDayFilter(null)}
-                    className="text-slate-600 hover:text-slate-900 underline cursor-pointer"
+                    className="text-slate-600 hover:text-slate-900 underline cursor-pointer whitespace-nowrap"
                   >
                     전체 날짜 보기
                   </button>
@@ -403,58 +476,6 @@ export const LedgerView: React.FC<LedgerViewProps> = ({
                   </button>
                 );
               })}
-            </div>
-
-            {/* 30-Day Ledger Badge Milestones */}
-            <div className="mt-4 pt-3.5 border-t border-slate-100 space-y-2.5">
-              <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-                <span className="font-semibold text-slate-700">
-                  30일 가계부 배지 보상 · 최고 기록 {badgeSummary.bestMonthDays}/30일
-                </span>
-                {onNavigate && (
-                  <button
-                    type="button"
-                    onClick={() => onNavigate('badges')}
-                    className="inline-flex items-center gap-1 font-semibold text-emerald-700 hover:text-emerald-800 cursor-pointer whitespace-nowrap shrink-0"
-                  >
-                    <span>전체 배지 보기</span>
-                    <ArrowRight className="w-3.5 h-3.5" />
-                  </button>
-                )}
-              </div>
-              <div className="grid grid-cols-2 lg:grid-cols-4 gap-2">
-                {ledgerMilestoneBadges.map((badge) => (
-                  <div
-                    key={badge.id}
-                    className={`flex items-center gap-2.5 px-3 py-2 rounded-lg border ${
-                      badge.earned
-                        ? 'bg-emerald-50/50 border-emerald-200'
-                        : 'bg-slate-50/70 border-slate-200'
-                    }`}
-                  >
-                    <BadgeEmblem
-                      artwork={badge.artwork}
-                      earned={badge.earned}
-                      medalTier={badgeSummary.medalTier}
-                      size="sm"
-                    />
-                    <div className="min-w-0">
-                      <p className="text-xs font-semibold text-slate-900 truncate">
-                        {badge.title}
-                      </p>
-                      <p
-                        className={`text-[11px] font-mono-num truncate ${
-                          badge.earned ? 'text-emerald-700 font-medium' : 'text-slate-500'
-                        }`}
-                      >
-                        {badge.earned
-                          ? badge.earnedDetail || '획득 완료'
-                          : `${badge.progressLabel} 진행`}
-                      </p>
-                    </div>
-                  </div>
-                ))}
-              </div>
             </div>
           </div>
 
@@ -643,12 +664,105 @@ export const LedgerView: React.FC<LedgerViewProps> = ({
                 <div className="flex justify-end gap-2">
                   <button
                     type="submit"
-                    className="px-5 py-2 bg-emerald-700 text-white text-sm font-semibold rounded-lg hover:bg-emerald-800 cursor-pointer"
+                    disabled={isRecurring && !editingId && recurringDates.length === 0}
+                    className="px-5 py-2 bg-emerald-700 text-white text-sm font-semibold rounded-lg hover:bg-emerald-800 disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer whitespace-nowrap"
                   >
-                    {editingId ? '수정 저장' : '장부에 기록'}
+                    {editingId
+                      ? '수정 저장'
+                      : isRecurring && recurringDates.length > 0
+                      ? `${recurringDates.length}건 반복 기록`
+                      : '장부에 기록'}
                   </button>
                 </div>
               </div>
+
+              {!editingId && (
+                <div className="border-t border-slate-100 pt-3.5 space-y-3">
+                  <label className="inline-flex items-center gap-2 text-xs font-semibold text-slate-800 cursor-pointer select-none">
+                    <input
+                      type="checkbox"
+                      checked={isRecurring}
+                      onChange={(e) => {
+                        const checked = e.target.checked;
+                        setIsRecurring(checked);
+                        if (checked && (!repeatEndDate || repeatEndDate < date)) {
+                          setRepeatEndDate(addMonthsToDate(date, 11));
+                        }
+                      }}
+                      className="w-4 h-4 rounded border-slate-300 text-emerald-700 focus:ring-emerald-600 cursor-pointer"
+                    />
+                    <Repeat className="w-3.5 h-3.5 text-emerald-700" />
+                    <span>고정 지출·수입 반복 입력 (보험료, 월세, 통신비 등)</span>
+                  </label>
+
+                  {isRecurring && (
+                    <div className="bg-slate-50 border border-slate-200 rounded-lg p-3.5 space-y-3">
+                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 items-end">
+                        <div>
+                          <label className="block text-xs font-medium text-slate-600 mb-1">
+                            반복 주기
+                          </label>
+                          <select
+                            value={repeatFrequency}
+                            onChange={(e) =>
+                              setRepeatFrequency(e.target.value as RecurringFrequency)
+                            }
+                            className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-emerald-600"
+                          >
+                            <option value="monthly">매월 같은 날</option>
+                            <option value="weekly">매주 같은 요일</option>
+                          </select>
+                        </div>
+                        <div>
+                          <label className="block text-xs font-medium text-slate-600 mb-1">
+                            언제까지 (반복 종료일)
+                          </label>
+                          <input
+                            type="date"
+                            required={isRecurring}
+                            min={date}
+                            value={repeatEndDate}
+                            onChange={(e) => setRepeatEndDate(e.target.value)}
+                            className="w-full px-3 py-2 text-sm font-mono-num border border-slate-300 rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-emerald-600"
+                          />
+                        </div>
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          {[
+                            { label: '3개월', months: 2 },
+                            { label: '6개월', months: 5 },
+                            { label: '1년', months: 11 },
+                          ].map((preset) => (
+                            <button
+                              key={preset.label}
+                              type="button"
+                              onClick={() => setRepeatEndDate(addMonthsToDate(date, preset.months))}
+                              className="px-2.5 py-2 text-xs font-medium bg-white border border-slate-300 text-slate-700 rounded-lg hover:bg-slate-100 whitespace-nowrap shrink-0 cursor-pointer"
+                            >
+                              {preset.label}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+
+                      {recurringDates.length === 0 ? (
+                        <p className="text-xs font-medium text-red-700">
+                          반복 종료일은 시작 날짜({date})와 같거나 이후 날짜여야 합니다.
+                        </p>
+                      ) : (
+                        <p className="text-xs text-slate-600 font-mono-num">
+                          <strong className="text-emerald-800">{recurringDates[0]}</strong>부터{' '}
+                          <strong className="text-emerald-800">
+                            {recurringDates[recurringDates.length - 1]}
+                          </strong>
+                          까지 총{' '}
+                          <strong className="text-emerald-800">{recurringDates.length}건</strong>이
+                          자동 입력됩니다. (최대 60건)
+                        </p>
+                      )}
+                    </div>
+                  )}
+                </div>
+              )}
             </form>
           )}
 

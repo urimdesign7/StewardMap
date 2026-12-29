@@ -159,7 +159,8 @@ export const DebtSnowballView: React.FC<DebtSnowballViewProps> = ({
         : repaymentPolicy === 'interest_only' && rawMonthly <= 0
         ? estimatedMonthlyInterest
         : rawMonthly;
-    const interestRate = Number(rateStr || '0');
+    const rawRate = Number(rateStr || '0');
+    const interestRate = Number.isNaN(rawRate) ? NaN : Math.round(rawRate * 100) / 100;
     const customPriority = Number(priorityStr) || 1;
     if (
       !creditor.trim() ||
@@ -278,7 +279,7 @@ export const DebtSnowballView: React.FC<DebtSnowballViewProps> = ({
         : '매월 원리금 상환',
       r.debt.balance,
       r.monthlyOutflow,
-      r.debt.interestRate,
+      r.debt.interestRate.toFixed(2),
       r.isUnscheduled
         ? r.isInterestOnly
           ? '거치/원금유지'
@@ -686,10 +687,10 @@ export const DebtSnowballView: React.FC<DebtSnowballViewProps> = ({
                 required
                 min={0}
                 max={40}
-                step={0.1}
+                step={0.01}
                 value={rateStr}
                 onChange={(e) => setRateStr(e.target.value)}
-                placeholder="0"
+                placeholder="4.45"
                 className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg font-mono-num"
               />
             </div>
@@ -864,7 +865,7 @@ export const DebtSnowballView: React.FC<DebtSnowballViewProps> = ({
                         )}
                       </td>
                       <td className="py-3 px-2.5 text-right font-mono-num text-slate-700 whitespace-nowrap">
-                        {row.debt.interestRate.toFixed(1)}%
+                        {row.debt.interestRate.toFixed(2)}%
                       </td>
                       <td className="py-3 px-2.5 text-right font-mono-num font-medium whitespace-nowrap">
                         {row.isUnscheduled ? (

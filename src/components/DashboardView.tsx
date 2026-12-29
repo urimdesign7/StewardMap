@@ -148,7 +148,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
 
         <div className="bg-white border border-slate-200 rounded-xl p-5">
           <div className="flex items-center justify-between text-xs font-medium text-slate-500">
-            <span>총 지출 및 배정 잔액</span>
+            <span>남은 배정 잔액 (수입 - 총 지출)</span>
             <CheckCircle2 className="w-4 h-4 text-slate-400" />
           </div>
           <p
@@ -160,7 +160,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             {formatKRW(cashSurplus)}
           </p>
           <p className="mt-1.5 text-xs text-slate-500 font-mono-num">
-            총 유출 {formatKRW(totalOutflow)} · {recordedDaysCount}일 기록됨
+            총 지출 {formatKRW(totalOutflow)} · {recordedDaysCount}일 기록됨
           </p>
         </div>
 
