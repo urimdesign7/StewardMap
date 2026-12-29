@@ -4,6 +4,7 @@ import {
   CheckCircle2,
   Download,
   Edit3,
+  FileSpreadsheet,
   Plus,
   Repeat,
   Search,
@@ -30,10 +31,11 @@ import {
   RecurringFrequency,
 } from '../utils/finance';
 import { BadgeEmblem } from './BadgeEmblem';
+import { CardExcelImportModal } from './CardExcelImportModal';
 
 interface LedgerViewProps {
   state: StewardshipAppState;
-  onAddEntry: (entry: Omit<LedgerEntry, 'id'>) => void;
+  onAddEntry: (entry: Omit<LedgerEntry, 'id'>, linkedDebtId?: string) => void;
   onAddEntriesBatch?: (entries: Omit<LedgerEntry, 'id'>[]) => void;
   onUpdateEntry: (entry: LedgerEntry) => void;
   onDeleteEntry: (id: string) => void;
@@ -43,6 +45,7 @@ interface LedgerViewProps {
   initialShowForm?: boolean;
   prefillAmountRequest?: { amount: number; nonce: number } | null;
   onNavigate?: (tab: TabKey) => void;
+  onSelectMonth?: (month: string) => void;
 }
 
 const PAYMENT_METHODS: PaymentMethod[] = [
@@ -73,6 +76,7 @@ export const LedgerView: React.FC<LedgerViewProps> = ({
   initialShowForm = false,
   prefillAmountRequest = null,
   onNavigate,
+  onSelectMonth,
 }) => {
   const [subTab, setSubTab] = useState<'ledger' | 'accounts'>('ledger');
   const [groupFilter, setGroupFilter] = useState<'all' | MajorGroupKey>('all');
@@ -81,6 +85,7 @@ export const LedgerView: React.FC<LedgerViewProps> = ({
 
   // Form state
   const [showForm, setShowForm] = useState(initialShowForm);
+  const [showExcelImport, setShowExcelImport] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [date, setDate] = useState<string>(() => getTodayDateString());
 
@@ -107,6 +112,7 @@ export const LedgerView: React.FC<LedgerViewProps> = ({
   const [repeatEndDate, setRepeatEndDate] = useState<string>(() =>
     addMonthsToDate(getTodayDateString(), 11)
   );
+  const [linkedDebtId, setLinkedDebtId] = useState<string>('');
 
   useEffect(() => {
     if (prefillAmountRequest && prefillAmountRequest.amount > 0) {
@@ -130,6 +136,11 @@ export const LedgerView: React.FC<LedgerViewProps> = ({
     [state.accounts]
   );
 
+  const activeDebts = useMemo(
+    () => state.debts.filter((d) => d.balance > 0),
+    [state.debts]
+  );
+
   useEffect(() => {
     const groupAccts = activeAccounts.filter((a) => a.group === group);
     if (groupAccts.length > 0 && !groupAccts.some((a) => a.id === accountId)) {
@@ -148,6 +159,19 @@ export const LedgerView: React.FC<LedgerViewProps> = ({
     () => state.entries.filter((e) => e.date.startsWith(state.selectedMonth)),
     [state.entries, state.selectedMonth]
   );
+
+  const otherMonthsWithEntries = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const e of state.entries) {
+      const ym = e.date.slice(0, 7);
+      if (/^\d{4}-\d{2}$/.test(ym) && ym !== state.selectedMonth) {
+        counts.set(ym, (counts.get(ym) || 0) + 1);
+      }
+    }
+    return Array.from(counts.entries())
+      .sort((a, b) => b[0].localeCompare(a[0]))
+      .slice(0, 12);
+  }, [state.entries, state.selectedMonth]);
 
   const daysInMonth = useMemo(
     () => getDaysInMonth(state.selectedMonth),
@@ -203,6 +227,9 @@ export const LedgerView: React.FC<LedgerViewProps> = ({
 
   const handleGroupChange = (nextGroup: MajorGroupKey) => {
     setGroup(nextGroup);
+    if (nextGroup !== 'debt') {
+      setLinkedDebtId('');
+    }
     const firstAcct = activeAccounts.find((a) => a.group === nextGroup);
     if (firstAcct) setAccountId(firstAcct.id);
   };
@@ -226,6 +253,7 @@ export const LedgerView: React.FC<LedgerViewProps> = ({
     setIsRecurring(false);
     setRepeatFrequency('monthly');
     setRepeatEndDate(addMonthsToDate(today, 11));
+    setLinkedDebtId('');
   };
 
   const handleSubmitEntry = (e: React.FormEvent) => {
@@ -268,15 +296,18 @@ export const LedgerView: React.FC<LedgerViewProps> = ({
         }
       }
     } else {
-      onAddEntry({
-        date,
-        group,
-        accountId,
-        description: description.trim(),
-        amount: numericAmount,
-        paymentMethod,
-        memo: memo.trim() || undefined,
-      });
+      onAddEntry(
+        {
+          date,
+          group,
+          accountId,
+          description: description.trim(),
+          amount: numericAmount,
+          paymentMethod,
+          memo: memo.trim() || undefined,
+        },
+        group === 'debt' && linkedDebtId ? linkedDebtId : undefined
+      );
     }
     resetForm();
     setShowForm(false);
@@ -522,6 +553,14 @@ export const LedgerView: React.FC<LedgerViewProps> = ({
               </div>
               <button
                 type="button"
+                onClick={() => setShowExcelImport(true)}
+                className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold bg-white border border-emerald-300 text-emerald-800 rounded-lg hover:bg-emerald-50 whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                <FileSpreadsheet className="w-3.5 h-3.5" />
+                엑셀 자동분개
+              </button>
+              <button
+                type="button"
                 onClick={handleExportCSV}
                 className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium bg-white border border-slate-300 text-slate-700 rounded-lg hover:bg-slate-50 whitespace-nowrap shrink-0 cursor-pointer"
               >
@@ -676,6 +715,41 @@ export const LedgerView: React.FC<LedgerViewProps> = ({
                 </div>
               </div>
 
+              {!editingId && !isRecurring && group === 'debt' && activeDebts.length > 0 && (() => {
+                const selectedDebt = activeDebts.find((d) => d.id === linkedDebtId);
+                const numericAmount = Number(amountStr.replace(/,/g, '')) || 0;
+                return (
+                  <div className="bg-amber-50/70 border border-amber-200 rounded-lg p-3.5 space-y-2">
+                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-1">
+                      <label className="text-xs font-semibold text-amber-900">
+                        개인 부채목록 남은 잔액 자동 차감 (선택)
+                      </label>
+                      <span className="text-[11px] text-amber-700">
+                        연동할 부채를 선택하면 가계부 저장과 동시에 남은 잔액이 차감됩니다.
+                      </span>
+                    </div>
+                    <select
+                      value={linkedDebtId}
+                      onChange={(e) => setLinkedDebtId(e.target.value)}
+                      className="w-full px-3 py-2 text-sm border border-amber-300 rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-emerald-600"
+                    >
+                      <option value="">연동 안 함 (가계부만 기록 · 이자만 납부 등)</option>
+                      {activeDebts.map((d) => (
+                        <option key={d.id} value={d.id}>
+                          {d.creditor} ({d.debtType}) · 현재 남은 잔액 {formatKRW(d.balance)}
+                        </option>
+                      ))}
+                    </select>
+                    {selectedDebt && numericAmount > 0 && (
+                      <p className="text-xs font-medium text-emerald-800 font-mono-num">
+                        반영 후 예상 남은 잔액: {formatKRW(selectedDebt.balance)} →{' '}
+                        {formatKRW(Math.max(0, selectedDebt.balance - numericAmount))}
+                      </p>
+                    )}
+                  </div>
+                );
+              })()}
+
               {!editingId && (
                 <div className="border-t border-slate-100 pt-3.5 space-y-3">
                   <label className="inline-flex items-center gap-2 text-xs font-semibold text-slate-800 cursor-pointer select-none">
@@ -779,8 +853,29 @@ export const LedgerView: React.FC<LedgerViewProps> = ({
             </div>
 
             {filteredEntries.length === 0 ? (
-              <div className="py-12 text-center">
-                <p className="text-sm text-slate-500">조건에 맞는 가계부 기록이 없습니다.</p>
+              <div className="py-12 px-4 text-center space-y-3">
+                <p className="text-sm text-slate-500">
+                  {formatYM(state.selectedMonth)}에 조건에 맞는 가계부 기록이 없습니다.
+                </p>
+                {onSelectMonth && otherMonthsWithEntries.length > 0 && (
+                  <div className="space-y-2">
+                    <p className="text-xs text-slate-500">
+                      다른 월에 저장된 내역 {state.entries.length}건이 있습니다. 클릭해 바로 이동하세요:
+                    </p>
+                    <div className="flex flex-wrap items-center justify-center gap-1.5">
+                      {otherMonthsWithEntries.map(([ym, cnt]) => (
+                        <button
+                          key={ym}
+                          type="button"
+                          onClick={() => onSelectMonth(ym)}
+                          className="px-2.5 py-1.5 text-xs font-medium bg-emerald-50 border border-emerald-200 text-emerald-800 rounded-lg hover:bg-emerald-100 cursor-pointer font-mono-num"
+                        >
+                          {formatYM(ym)} ({cnt}건)
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
               </div>
             ) : (
               <div className="overflow-x-auto">
@@ -1109,6 +1204,26 @@ export const LedgerView: React.FC<LedgerViewProps> = ({
           </div>
         );
       })()}
+
+      {showExcelImport && (
+        <CardExcelImportModal
+          accounts={state.accounts}
+          existingEntries={state.entries}
+          onImportEntries={(entries) => {
+            setSelectedDayFilter(null);
+            setGroupFilter('all');
+            setSearchQuery('');
+            if (onAddEntriesBatch) {
+              onAddEntriesBatch(entries);
+            } else {
+              for (const item of entries) {
+                onAddEntry(item);
+              }
+            }
+          }}
+          onClose={() => setShowExcelImport(false)}
+        />
+      )}
     </div>
   );
 };

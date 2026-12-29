@@ -29,7 +29,7 @@ interface DebtSnowballViewProps {
   onRecordPayment: (
     id: string,
     payAmount: number,
-    options?: { interestOnly?: boolean }
+    options?: { interestOnly?: boolean; recordInLedger?: boolean }
   ) => void;
   onChangeSnowballExtra: (amount: number) => void;
   onChangeSnowballMode: (mode: 'snowball' | 'avalanche' | 'manual') => void;
@@ -74,6 +74,7 @@ export const DebtSnowballView: React.FC<DebtSnowballViewProps> = ({
   } | null>(null);
   const [paymentMode, setPaymentMode] = useState<'principal' | 'interest_only'>('principal');
   const [paymentAmountStr, setPaymentAmountStr] = useState('');
+  const [recordInLedger, setRecordInLedger] = useState(true);
 
   const sim = useMemo(
     () =>
@@ -219,6 +220,7 @@ export const DebtSnowballView: React.FC<DebtSnowballViewProps> = ({
   const openPaymentModal = (debt: DebtItem, suggestedAmount: number) => {
     const policy = getDebtPolicy(debt);
     setPaymentModal({ debt, suggestedAmount });
+    setRecordInLedger(true);
     if (policy === 'interest_only') {
       const interestAmt = getMonthlyDebtOutflow(debt);
       setPaymentMode('interest_only');
@@ -250,6 +252,7 @@ export const DebtSnowballView: React.FC<DebtSnowballViewProps> = ({
     if (!Number.isFinite(payAmount) || payAmount <= 0) return;
     onRecordPayment(paymentModal.debt.id, payAmount, {
       interestOnly: paymentMode === 'interest_only',
+      recordInLedger: paymentMode === 'principal' ? recordInLedger : true,
     });
     setPaymentModal(null);
     setPaymentAmountStr('');
@@ -1238,10 +1241,31 @@ export const DebtSnowballView: React.FC<DebtSnowballViewProps> = ({
                 </div>
               )}
 
+              {!isInterestOnlyRecord && (
+                <label className="flex items-start gap-2 text-xs text-slate-700 cursor-pointer select-none">
+                  <input
+                    type="checkbox"
+                    checked={recordInLedger}
+                    onChange={(e) => setRecordInLedger(e.target.checked)}
+                    className="mt-0.5 w-4 h-4 rounded border-slate-300 text-emerald-700 focus:ring-emerald-600 cursor-pointer"
+                  />
+                  <span>
+                    <span className="font-semibold text-slate-800">
+                      30일 가계부 지출 내역에도 함께 기록
+                    </span>
+                    <span className="block text-[11px] text-slate-500 mt-0.5">
+                      이미 가계부에 부채상환 내역을 입력했다면 체크를 해제해 남은 잔액만 차감하세요.
+                    </span>
+                  </span>
+                </label>
+              )}
+
               <p className="text-[11px] text-slate-500">
                 {isInterestOnlyRecord
                   ? '확인 시 대출 원금은 그대로 유지되며, 30일 청지기 가계부 지출 내역에 월 이자 납부로 기록됩니다.'
-                  : '확인 시 부채 잔액이 차감되고 30일 청지기 가계부 지출 내역에도 자동으로 기록됩니다.'}
+                  : recordInLedger
+                  ? '확인 시 부채 잔액이 차감되고 30일 청지기 가계부 지출 내역에도 자동으로 기록됩니다.'
+                  : '확인 시 개인 부채목록의 남은 잔액만 차감됩니다. (가계부 추가 기록 안 함)'}
               </p>
 
               <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-100">
@@ -1261,7 +1285,11 @@ export const DebtSnowballView: React.FC<DebtSnowballViewProps> = ({
                       : 'bg-emerald-700 hover:bg-emerald-800'
                   }`}
                 >
-                  {isInterestOnlyRecord ? '월 이자 납부 기록' : '상환 확정 및 가계부 반영'}
+                  {isInterestOnlyRecord
+                    ? '월 이자 납부 기록'
+                    : recordInLedger
+                    ? '상환 확정 및 가계부 반영'
+                    : '남은 잔액만 차감'}
                 </button>
               </div>
             </form>

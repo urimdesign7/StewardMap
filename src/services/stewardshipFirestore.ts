@@ -1089,7 +1089,7 @@ export async function cloudRecordDebtPayment(
   debt: DebtItem,
   payAmount: number,
   selectedMonth: string,
-  options?: { interestOnly?: boolean }
+  options?: { interestOnly?: boolean; recordInLedger?: boolean }
 ) {
   const now = new Date();
   const currentYM = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
@@ -1117,13 +1117,14 @@ export async function cloudRecordDebtPayment(
   const path = `users/${uid}/debts/${debt.id}`;
   const isAdHoc = debt.repaymentPolicy === 'whenever';
   const isInterestOnlyDebt = debt.repaymentPolicy === 'interest_only';
+  const shouldRecordInLedger = options?.recordInLedger !== false;
 
   try {
     await updateDoc(doc(db, 'users', uid, 'debts', debt.id), {
       balance: clampNum(newBalance, 0, 100000000000),
       updatedAt: serverTimestamp(),
     });
-    if (actualPaid > 0) {
+    if (shouldRecordInLedger && actualPaid > 0) {
       await cloudAddEntry(uid, {
         date: sanitizeDate(todayInMonth),
         group: 'debt',
@@ -1141,6 +1142,24 @@ export async function cloudRecordDebtPayment(
             : `잔액 ${newBalance.toLocaleString('ko-KR')}원 남음`,
       });
     }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function cloudAddDebtRepaymentFromLedger(
+  uid: string,
+  entry: Omit<LedgerEntry, 'id'>,
+  debt: DebtItem
+) {
+  const newBalance = Math.max(0, debt.balance - entry.amount);
+  const path = `users/${uid}/debts/${debt.id}`;
+  try {
+    await cloudAddEntry(uid, entry);
+    await updateDoc(doc(db, 'users', uid, 'debts', debt.id), {
+      balance: clampNum(newBalance, 0, 100000000000),
+      updatedAt: serverTimestamp(),
+    });
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, path);
   }

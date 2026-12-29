@@ -65,6 +65,7 @@ import {
   cloudAddAdjustment,
   cloudAddCardUsage,
   cloudAddDebt,
+  cloudAddDebtRepaymentFromLedger,
   cloudAddEntriesBatch,
   cloudAddEntry,
   cloudCheckAdminGrant,
@@ -692,7 +693,15 @@ export default function App() {
   };
 
   // Ledger handlers (Firestore only)
-  const handleAddEntry = (entry: Omit<LedgerEntry, 'id'>) => {
+  const handleAddEntry = (entry: Omit<LedgerEntry, 'id'>, linkedDebtId?: string) => {
+    const linkedDebt = linkedDebtId
+      ? stateRef.current.debts.find((d) => d.id === linkedDebtId)
+      : undefined;
+    if (linkedDebt && entry.group === 'debt') {
+      runCloud(() => cloudAddDebtRepaymentFromLedger(uid, entry, linkedDebt));
+      showToast(`가계부와 '${linkedDebt.creditor}' 남은 잔액에 반영되었습니다.`);
+      return;
+    }
     runCloud(() => cloudAddEntry(uid, entry));
     showToast('가계부 내역이 Firestore에 저장되었습니다.');
   };
@@ -700,7 +709,29 @@ export default function App() {
   const handleAddEntriesBatch = (entries: Omit<LedgerEntry, 'id'>[]) => {
     if (entries.length === 0) return;
     runCloud(() => cloudAddEntriesBatch(uid, entries));
-    showToast(`반복 가계부 내역 ${entries.length}건이 Firestore에 저장되었습니다.`);
+
+    const currMonth = stateRef.current.selectedMonth;
+    const importedMonths = Array.from(
+      new Set(
+        entries
+          .map((e) => e.date.slice(0, 7))
+          .filter((m) => /^\d{4}-\d{2}$/.test(m))
+      )
+    ).sort();
+
+    if (importedMonths.length > 0 && !importedMonths.includes(currMonth)) {
+      const targetMonth = importedMonths[importedMonths.length - 1];
+      handleSelectMonth(targetMonth);
+      showToast(
+        `가계부 내역 ${entries.length}건을 저장하고 ${formatYM(targetMonth)}로 이동했습니다.`
+      );
+    } else if (importedMonths.length > 1) {
+      showToast(
+        `가계부 내역 ${entries.length}건(${importedMonths.length}개 월)이 Firestore에 일괄 저장되었습니다.`
+      );
+    } else {
+      showToast(`가계부 내역 ${entries.length}건이 Firestore에 일괄 저장되었습니다.`);
+    }
   };
 
   const handleUpdateEntry = (entry: LedgerEntry) => {
@@ -803,7 +834,7 @@ export default function App() {
   const handleRecordDebtPayment = (
     id: string,
     payAmount: number,
-    options?: { interestOnly?: boolean }
+    options?: { interestOnly?: boolean; recordInLedger?: boolean }
   ) => {
     const curr = stateRef.current;
     const debt = curr.debts.find((d) => d.id === id);
@@ -813,6 +844,8 @@ export default function App() {
     showToast(
       options?.interestOnly
         ? '월 이자 납부 내역이 가계부에 기록되었습니다. (대출 원금 유지)'
+        : options?.recordInLedger === false
+        ? '개인 부채목록의 남은 잔액에서 상환액이 차감되었습니다.'
         : '상환액이 대출잔액과 가계부에 반영되었습니다.'
     );
   };
@@ -1447,6 +1480,7 @@ export default function App() {
               initialShowForm={ledgerOpenFormOnVisit}
               prefillAmountRequest={prefillAmountRequest}
               onNavigate={handleNavigate}
+              onSelectMonth={handleSelectMonth}
             />
           )}
 
