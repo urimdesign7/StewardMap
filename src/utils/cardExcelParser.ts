@@ -4,6 +4,7 @@ import {
   LedgerEntry,
   MajorGroupKey,
   PaymentMethod,
+  PaymentMethodItem,
 } from '../types/stewardship';
 
 export interface CardColumnMapping {
@@ -37,6 +38,7 @@ export interface AutoJournalizedRow {
   group: MajorGroupKey;
   accountId: string;
   paymentMethod: PaymentMethod;
+  paymentMethodId?: string;
   memo: string;
   selected: boolean;
   isCancelled: boolean;
@@ -947,12 +949,15 @@ export function buildAutoJournalizedRows(
   mapping: CardColumnMapping,
   accounts: AccountCategory[],
   existingEntries: LedgerEntry[],
-  defaultPaymentMethod: PaymentMethod
+  defaultPaymentMethod: PaymentMethod,
+  paymentMethods: PaymentMethodItem[] = [],
+  defaultPaymentMethodId = ''
 ): {
   rows: AutoJournalizedRow[];
   skippedSummaryCount: number;
   skippedInvalidCount: number;
 } {
+  const activePm = paymentMethods.filter((pm) => pm.isActive).sort((a, b) => a.order - b.order);
   const existingKeys = new Set(
     existingEntries.map(
       (e) => `${e.date}|${Math.round(e.amount)}|${e.description.trim().toLowerCase()}`
@@ -1002,6 +1007,22 @@ export function buildAutoJournalizedRows(
     const absAmount = Math.abs(parsedAmount);
     const auto = autoJournalizeTransaction(cleanDesc, categoryHint, accounts);
     const paymentMethod = inferPaymentMethod(cardName, categoryHint, defaultPaymentMethod);
+    const groupPm = activePm.filter((pm) => pm.group === paymentMethod);
+    const cardNameNorm = cardName.replace(/\s+/g, '').toLowerCase();
+    const matchedPm =
+      (cardNameNorm
+        ? groupPm.find((pm) => {
+            const pmNorm = pm.name.replace(/\s+/g, '').toLowerCase();
+            return (
+              pmNorm.includes(cardNameNorm) ||
+              cardNameNorm.includes(pmNorm.replace(/(체크카드|신용카드|카드|계좌|통장)/g, ''))
+            );
+          })
+        : undefined) ||
+      (defaultPaymentMethodId && groupPm.some((pm) => pm.id === defaultPaymentMethodId)
+        ? groupPm.find((pm) => pm.id === defaultPaymentMethodId)
+        : undefined) ||
+      groupPm[0];
 
     const dupKey = `${parsedDate}|${absAmount}|${cleanDesc.toLowerCase()}`;
     const isDuplicate = existingKeys.has(dupKey);
@@ -1023,6 +1044,7 @@ export function buildAutoJournalizedRows(
       group: auto.group,
       accountId: auto.accountId,
       paymentMethod,
+      paymentMethodId: matchedPm?.id || undefined,
       memo: memoParts.join(' · ').slice(0, 300),
       selected: !isCancelled && !isDuplicate,
       isCancelled,

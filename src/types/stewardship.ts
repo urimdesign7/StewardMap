@@ -19,12 +19,21 @@ export type TabKey =
   | 'pledge'
   | 'badges'
   | 'scripture'
-  | 'proposal'
   | 'users';
 
 export interface AccountCategory {
   id: string;
   group: MajorGroupKey;
+  name: string;
+  description: string;
+  isDefault: boolean;
+  isActive: boolean;
+  order: number;
+}
+
+export interface PaymentMethodItem {
+  id: string;
+  group: PaymentMethod;
   name: string;
   description: string;
   isDefault: boolean;
@@ -40,6 +49,7 @@ export interface LedgerEntry {
   description: string;
   amount: number;
   paymentMethod: PaymentMethod;
+  paymentMethodId?: string;
   memo?: string;
 }
 
@@ -158,6 +168,7 @@ export interface CardUsageEntry {
 export interface StewardshipAppState {
   selectedMonth: string; // YYYY-MM
   accounts: AccountCategory[];
+  paymentMethods: PaymentMethodItem[];
   entries: LedgerEntry[];
   // budgets[YYYY-MM][accountId] = planned amount
   budgets: Record<string, Record<string, number>>;

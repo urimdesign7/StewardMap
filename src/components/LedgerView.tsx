@@ -11,12 +11,18 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
-import { MAJOR_GROUP_META, MAJOR_GROUP_ORDER } from '../data/defaults';
+import {
+  MAJOR_GROUP_META,
+  MAJOR_GROUP_ORDER,
+  PAYMENT_METHOD_META,
+  PAYMENT_METHOD_ORDER,
+} from '../data/defaults';
 import {
   AccountCategory,
   LedgerEntry,
   MajorGroupKey,
   PaymentMethod,
+  PaymentMethodItem,
   StewardshipAppState,
   TabKey,
 } from '../types/stewardship';
@@ -32,6 +38,7 @@ import {
 } from '../utils/finance';
 import { BadgeEmblem } from './BadgeEmblem';
 import { CardExcelImportModal } from './CardExcelImportModal';
+import { exportStewardshipLedgerExcel } from '../utils/exportStewardshipLedgerExcel';
 
 interface LedgerViewProps {
   state: StewardshipAppState;
@@ -42,19 +49,14 @@ interface LedgerViewProps {
   onAddAccount: (account: Omit<AccountCategory, 'id' | 'order'>) => void;
   onUpdateAccount: (account: AccountCategory) => void;
   onDeleteAccount: (id: string) => void;
+  onAddPaymentMethod: (item: Omit<PaymentMethodItem, 'id' | 'order'>) => void;
+  onUpdatePaymentMethod: (item: PaymentMethodItem) => void;
+  onDeletePaymentMethod: (id: string) => void;
   initialShowForm?: boolean;
   prefillAmountRequest?: { amount: number; nonce: number } | null;
   onNavigate?: (tab: TabKey) => void;
   onSelectMonth?: (month: string) => void;
 }
-
-const PAYMENT_METHODS: PaymentMethod[] = [
-  '체크카드',
-  '계좌이체',
-  '자동이체',
-  '현금',
-  '신용카드',
-];
 
 function getTodayDateString(): string {
   const now = new Date();
@@ -73,12 +75,15 @@ export const LedgerView: React.FC<LedgerViewProps> = ({
   onAddAccount,
   onUpdateAccount,
   onDeleteAccount,
+  onAddPaymentMethod,
+  onUpdatePaymentMethod,
+  onDeletePaymentMethod,
   initialShowForm = false,
   prefillAmountRequest = null,
   onNavigate,
   onSelectMonth,
 }) => {
-  const [subTab, setSubTab] = useState<'ledger' | 'accounts'>('ledger');
+  const [subTab, setSubTab] = useState<'ledger' | 'accounts' | 'paymentMethods'>('ledger');
   const [groupFilter, setGroupFilter] = useState<'all' | MajorGroupKey>('all');
   const [selectedDayFilter, setSelectedDayFilter] = useState<number | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
@@ -106,6 +111,7 @@ export const LedgerView: React.FC<LedgerViewProps> = ({
   const [description, setDescription] = useState('');
   const [amountStr, setAmountStr] = useState('');
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>('체크카드');
+  const [paymentMethodId, setPaymentMethodId] = useState<string>('');
   const [memo, setMemo] = useState('');
   const [isRecurring, setIsRecurring] = useState(false);
   const [repeatFrequency, setRepeatFrequency] = useState<RecurringFrequency>('monthly');
@@ -131,9 +137,26 @@ export const LedgerView: React.FC<LedgerViewProps> = ({
   const [editingAcctDesc, setEditingAcctDesc] = useState('');
   const [pendingDeleteAcct, setPendingDeleteAcct] = useState<AccountCategory | null>(null);
 
+  // Payment method management state
+  const [newPmGroup, setNewPmGroup] = useState<PaymentMethod>('체크카드');
+  const [newPmName, setNewPmName] = useState('');
+  const [newPmDesc, setNewPmDesc] = useState('');
+  const [editingPmId, setEditingPmId] = useState<string | null>(null);
+  const [editingPmName, setEditingPmName] = useState('');
+  const [editingPmDesc, setEditingPmDesc] = useState('');
+  const [pendingDeletePm, setPendingDeletePm] = useState<PaymentMethodItem | null>(null);
+
   const activeAccounts = useMemo(
     () => state.accounts.filter((a) => a.isActive).sort((a, b) => a.order - b.order),
     [state.accounts]
+  );
+
+  const activePaymentMethods = useMemo(
+    () =>
+      (state.paymentMethods || [])
+        .filter((pm) => pm.isActive)
+        .sort((a, b) => a.order - b.order),
+    [state.paymentMethods]
   );
 
   const activeDebts = useMemo(
@@ -149,6 +172,28 @@ export const LedgerView: React.FC<LedgerViewProps> = ({
       setAccountId('');
     }
   }, [activeAccounts, group, accountId]);
+
+  const paymentMethodMap = useMemo(
+    () => new Map((state.paymentMethods || []).map((pm) => [pm.id, pm])),
+    [state.paymentMethods]
+  );
+
+  useEffect(() => {
+    const groupPms = activePaymentMethods.filter((pm) => pm.group === paymentMethod);
+    if (editingId) {
+      // Keep the edited entry's existing paymentMethodId if it still exists in the same primary group
+      if (paymentMethodId && paymentMethodMap.get(paymentMethodId)?.group === paymentMethod) {
+        return;
+      }
+    }
+    if (groupPms.length > 0) {
+      if (!groupPms.some((pm) => pm.id === paymentMethodId)) {
+        setPaymentMethodId(groupPms[0].id);
+      }
+    } else if (paymentMethodId !== '') {
+      setPaymentMethodId('');
+    }
+  }, [activePaymentMethods, paymentMethod, paymentMethodId, editingId, paymentMethodMap]);
 
   const accountMap = useMemo(
     () => new Map(state.accounts.map((a) => [a.id, a])),
@@ -214,16 +259,21 @@ export const LedgerView: React.FC<LedgerViewProps> = ({
         if (searchQuery.trim()) {
           const q = searchQuery.toLowerCase();
           const acctName = accountMap.get(e.accountId)?.name.toLowerCase() || '';
+          const pmSubName = e.paymentMethodId
+            ? (paymentMethodMap.get(e.paymentMethodId)?.name || '').toLowerCase()
+            : '';
           const hit =
             e.description.toLowerCase().includes(q) ||
             acctName.includes(q) ||
+            e.paymentMethod.toLowerCase().includes(q) ||
+            pmSubName.includes(q) ||
             (e.memo || '').toLowerCase().includes(q);
           if (!hit) return false;
         }
         return true;
       })
       .sort((a, b) => b.date.localeCompare(a.date));
-  }, [monthEntries, groupFilter, selectedDayFilter, searchQuery, accountMap]);
+  }, [monthEntries, groupFilter, selectedDayFilter, searchQuery, accountMap, paymentMethodMap]);
 
   const handleGroupChange = (nextGroup: MajorGroupKey) => {
     setGroup(nextGroup);
@@ -232,6 +282,12 @@ export const LedgerView: React.FC<LedgerViewProps> = ({
     }
     const firstAcct = activeAccounts.find((a) => a.group === nextGroup);
     if (firstAcct) setAccountId(firstAcct.id);
+  };
+
+  const handlePaymentMethodChange = (nextMethod: PaymentMethod) => {
+    setPaymentMethod(nextMethod);
+    const firstPm = activePaymentMethods.find((pm) => pm.group === nextMethod);
+    setPaymentMethodId(firstPm?.id || '');
   };
 
   const recurringDates = useMemo(() => {
@@ -249,6 +305,8 @@ export const LedgerView: React.FC<LedgerViewProps> = ({
     setDescription('');
     setAmountStr('');
     setPaymentMethod('체크카드');
+    const firstCheckPm = activePaymentMethods.find((pm) => pm.group === '체크카드');
+    setPaymentMethodId(firstCheckPm?.id || '');
     setMemo('');
     setIsRecurring(false);
     setRepeatFrequency('monthly');
@@ -261,6 +319,8 @@ export const LedgerView: React.FC<LedgerViewProps> = ({
     const numericAmount = Number(amountStr.replace(/,/g, ''));
     if (!description.trim() || !numericAmount || numericAmount <= 0 || !accountId) return;
 
+    const resolvedPmId = paymentMethodId || undefined;
+
     if (editingId) {
       onUpdateEntry({
         id: editingId,
@@ -270,6 +330,7 @@ export const LedgerView: React.FC<LedgerViewProps> = ({
         description: description.trim(),
         amount: numericAmount,
         paymentMethod,
+        paymentMethodId: resolvedPmId,
         memo: memo.trim() || undefined,
       });
     } else if (isRecurring) {
@@ -282,6 +343,7 @@ export const LedgerView: React.FC<LedgerViewProps> = ({
         description: description.trim(),
         amount: numericAmount,
         paymentMethod,
+        paymentMethodId: resolvedPmId,
         memo:
           baseMemo ||
           (recurringDates.length > 1
@@ -304,6 +366,7 @@ export const LedgerView: React.FC<LedgerViewProps> = ({
           description: description.trim(),
           amount: numericAmount,
           paymentMethod,
+          paymentMethodId: resolvedPmId,
           memo: memo.trim() || undefined,
         },
         group === 'debt' && linkedDebtId ? linkedDebtId : undefined
@@ -321,6 +384,7 @@ export const LedgerView: React.FC<LedgerViewProps> = ({
     setDescription(entry.description);
     setAmountStr(String(entry.amount));
     setPaymentMethod(entry.paymentMethod);
+    setPaymentMethodId(entry.paymentMethodId || '');
     setMemo(entry.memo || '');
     setIsRecurring(false);
     setShowForm(true);
@@ -328,15 +392,19 @@ export const LedgerView: React.FC<LedgerViewProps> = ({
 
   const handleExportCSV = () => {
     const headers = ['날짜', '대분류', '계정과목', '적요', '결제수단', '금액', '메모'];
-    const rows = filteredEntries.map((e) => [
-      e.date,
-      MAJOR_GROUP_META[e.group].label,
-      accountMap.get(e.accountId)?.name || '',
-      e.description,
-      e.paymentMethod,
-      e.group === 'income' ? e.amount : -e.amount,
-      e.memo || '',
-    ]);
+    const rows = filteredEntries.map((e) => {
+      const pmItem = e.paymentMethodId ? paymentMethodMap.get(e.paymentMethodId) : undefined;
+      const pmLabel = pmItem ? `${e.paymentMethod} (${pmItem.name})` : e.paymentMethod;
+      return [
+        e.date,
+        MAJOR_GROUP_META[e.group].label,
+        accountMap.get(e.accountId)?.name || '',
+        e.description,
+        pmLabel,
+        e.group === 'income' ? e.amount : -e.amount,
+        e.memo || '',
+      ];
+    });
     downloadCSV(`청지기_가계부_${state.selectedMonth}.csv`, headers, rows);
   };
 
@@ -370,6 +438,36 @@ export const LedgerView: React.FC<LedgerViewProps> = ({
     setEditingAcctId(null);
   };
 
+  const handleCreatePaymentMethod = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!newPmName.trim()) return;
+    onAddPaymentMethod({
+      group: newPmGroup,
+      name: newPmName.trim(),
+      description: newPmDesc.trim() || `${newPmGroup} 사용자 등록 수단`,
+      isDefault: false,
+      isActive: true,
+    });
+    setNewPmName('');
+    setNewPmDesc('');
+  };
+
+  const startEditPaymentMethod = (pm: PaymentMethodItem) => {
+    setEditingPmId(pm.id);
+    setEditingPmName(pm.name);
+    setEditingPmDesc(pm.description);
+  };
+
+  const saveEditPaymentMethod = (pm: PaymentMethodItem) => {
+    if (!editingPmName.trim()) return;
+    onUpdatePaymentMethod({
+      ...pm,
+      name: editingPmName.trim(),
+      description: editingPmDesc.trim(),
+    });
+    setEditingPmId(null);
+  };
+
   const filteredIncomeSum = filteredEntries
     .filter((e) => e.group === 'income')
     .reduce((acc, e) => acc + e.amount, 0);
@@ -390,29 +488,51 @@ export const LedgerView: React.FC<LedgerViewProps> = ({
           </p>
         </div>
 
-        <div className="flex items-center gap-1 p-1 bg-slate-200/70 rounded-lg self-start lg:self-auto">
+        <div className="flex flex-wrap items-center gap-2 self-start lg:self-auto">
           <button
             type="button"
-            onClick={() => setSubTab('ledger')}
-            className={`px-3.5 py-2 text-xs font-semibold rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-              subTab === 'ledger'
-                ? 'bg-white text-slate-900 shadow-xs'
-                : 'text-slate-600 hover:text-slate-900'
-            }`}
+            onClick={() => exportStewardshipLedgerExcel(state)}
+            title="사진 서식(1~31일 × 6대 영역·생활비 과목)으로 엑셀(.xlsx) 내보내기"
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold bg-emerald-700 text-white rounded-lg hover:bg-emerald-800 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
           >
-            30일 가계부 장부
+            <FileSpreadsheet className="w-3.5 h-3.5" />
+            <span>30일 가계부 엑셀출력</span>
           </button>
-          <button
-            type="button"
-            onClick={() => setSubTab('accounts')}
-            className={`px-3.5 py-2 text-xs font-semibold rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-              subTab === 'accounts'
-                ? 'bg-white text-slate-900 shadow-xs'
-                : 'text-slate-600 hover:text-slate-900'
-            }`}
-          >
-            계정과목 관리 ({state.accounts.length})
-          </button>
+          <div className="flex items-center gap-1 p-1 bg-slate-200/70 rounded-lg">
+            <button
+              type="button"
+              onClick={() => setSubTab('ledger')}
+              className={`px-3.5 py-2 text-xs font-semibold rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                subTab === 'ledger'
+                  ? 'bg-white text-slate-900 shadow-xs'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              30일 가계부 장부
+            </button>
+            <button
+              type="button"
+              onClick={() => setSubTab('accounts')}
+              className={`px-3.5 py-2 text-xs font-semibold rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                subTab === 'accounts'
+                  ? 'bg-white text-slate-900 shadow-xs'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              계정과목 관리 ({state.accounts.length})
+            </button>
+            <button
+              type="button"
+              onClick={() => setSubTab('paymentMethods')}
+              className={`px-3.5 py-2 text-xs font-semibold rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                subTab === 'paymentMethods'
+                  ? 'bg-white text-slate-900 shadow-xs'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              결제수단 관리 ({(state.paymentMethods || []).length})
+            </button>
+          </div>
         </div>
       </div>
 
@@ -547,8 +667,8 @@ export const LedgerView: React.FC<LedgerViewProps> = ({
                   type="text"
                   value={searchQuery}
                   onChange={(e) => setSearchQuery(e.target.value)}
-                  placeholder="적요, 계정과목 검색"
-                  className="pl-9 pr-3 py-2 text-xs bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-600 w-44 sm:w-52"
+                  placeholder="적요, 계정과목, 결제수단 검색"
+                  className="pl-9 pr-3 py-2 text-xs bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-600 w-48 sm:w-56"
                 />
               </div>
               <button
@@ -609,7 +729,59 @@ export const LedgerView: React.FC<LedgerViewProps> = ({
                 )}
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
+                <div>
+                  <label className="block text-xs font-medium text-slate-600 mb-1">
+                    결제수단 (주항목)
+                  </label>
+                  <select
+                    value={paymentMethod}
+                    onChange={(e) => handlePaymentMethodChange(e.target.value as PaymentMethod)}
+                    className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-emerald-600"
+                  >
+                    {PAYMENT_METHOD_ORDER.map((pm) => (
+                      <option key={pm} value={pm}>
+                        {pm}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-slate-600 mb-1">
+                    세부 결제수단 · 계좌
+                  </label>
+                  {(() => {
+                    const groupSubMethods = activePaymentMethods.filter(
+                      (pm) => pm.group === paymentMethod
+                    );
+                    const editingInactiveItem =
+                      paymentMethodId &&
+                      !groupSubMethods.some((pm) => pm.id === paymentMethodId)
+                        ? paymentMethodMap.get(paymentMethodId)
+                        : undefined;
+                    const showEditedInactive =
+                      editingInactiveItem && editingInactiveItem.group === paymentMethod;
+                    return (
+                      <select
+                        value={paymentMethodId}
+                        onChange={(e) => setPaymentMethodId(e.target.value)}
+                        className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-emerald-600"
+                      >
+                        <option value="">기본 ({paymentMethod})</option>
+                        {showEditedInactive && editingInactiveItem && (
+                          <option value={editingInactiveItem.id}>
+                            {editingInactiveItem.name} (비활성)
+                          </option>
+                        )}
+                        {groupSubMethods.map((pm) => (
+                          <option key={pm.id} value={pm.id}>
+                            {pm.name}
+                          </option>
+                        ))}
+                      </select>
+                    );
+                  })()}
+                </div>
                 <div>
                   <label className="block text-xs font-medium text-slate-600 mb-1">날짜</label>
                   <input
@@ -650,7 +822,10 @@ export const LedgerView: React.FC<LedgerViewProps> = ({
                       ))}
                   </select>
                 </div>
-                <div className="lg:col-span-2">
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-3 items-end">
+                <div className="sm:col-span-2 lg:col-span-2">
                   <label className="block text-xs font-medium text-slate-600 mb-1">적요 (내용)</label>
                   <input
                     type="text"
@@ -673,24 +848,7 @@ export const LedgerView: React.FC<LedgerViewProps> = ({
                     className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg font-mono-num focus:outline-none focus:ring-2 focus:ring-emerald-600"
                   />
                 </div>
-              </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 items-end">
-                <div>
-                  <label className="block text-xs font-medium text-slate-600 mb-1">결제수단</label>
-                  <select
-                    value={paymentMethod}
-                    onChange={(e) => setPaymentMethod(e.target.value as PaymentMethod)}
-                    className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-emerald-600"
-                  >
-                    {PAYMENT_METHODS.map((pm) => (
-                      <option key={pm} value={pm}>
-                        {pm}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-                <div>
+                <div className="lg:col-span-2">
                   <label className="block text-xs font-medium text-slate-600 mb-1">메모 (선택)</label>
                   <input
                     type="text"
@@ -704,7 +862,7 @@ export const LedgerView: React.FC<LedgerViewProps> = ({
                   <button
                     type="submit"
                     disabled={isRecurring && !editingId && recurringDates.length === 0}
-                    className="px-5 py-2 bg-emerald-700 text-white text-sm font-semibold rounded-lg hover:bg-emerald-800 disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer whitespace-nowrap"
+                    className="w-full sm:w-auto px-5 py-2 bg-emerald-700 text-white text-sm font-semibold rounded-lg hover:bg-emerald-800 disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer whitespace-nowrap"
                   >
                     {editingId
                       ? '수정 저장'
@@ -915,7 +1073,19 @@ export const LedgerView: React.FC<LedgerViewProps> = ({
                             )}
                           </td>
                           <td className="py-2.5 px-4 text-xs text-slate-600 whitespace-nowrap">
-                            {entry.paymentMethod}
+                            {(() => {
+                              const pmItem = entry.paymentMethodId
+                                ? paymentMethodMap.get(entry.paymentMethodId)
+                                : undefined;
+                              return pmItem ? (
+                                <div>
+                                  <p className="font-medium text-slate-800">{pmItem.name}</p>
+                                  <p className="text-[11px] text-slate-400">{entry.paymentMethod}</p>
+                                </div>
+                              ) : (
+                                <span>{entry.paymentMethod}</span>
+                              );
+                            })()}
                           </td>
                           <td
                             className={`py-2.5 px-4 text-right font-mono-num font-semibold whitespace-nowrap ${
@@ -952,7 +1122,7 @@ export const LedgerView: React.FC<LedgerViewProps> = ({
             )}
           </div>
         </div>
-      ) : (
+      ) : subTab === 'accounts' ? (
         /* 계정과목 관리 Tab */
         <div className="space-y-6">
           {/* Add New Account Form */}
@@ -1123,6 +1293,200 @@ export const LedgerView: React.FC<LedgerViewProps> = ({
             })}
           </div>
         </div>
+      ) : (
+        /* 결제수단 관리 Tab */
+        <div className="space-y-6">
+          {/* Add New Payment Method Form */}
+          <form
+            onSubmit={handleCreatePaymentMethod}
+            className="bg-white border border-slate-200 rounded-xl p-5 space-y-3"
+          >
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-1">
+              <h3 className="text-sm font-semibold text-slate-900">새 결제수단 · 계좌 추가</h3>
+              <span className="text-xs text-slate-500">
+                체크카드·계좌이체·자동이체·신용카드·현금을 주항목으로 두고 세부 카드명이나 은행 계좌를 등록하세요.
+              </span>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
+              <select
+                value={newPmGroup}
+                onChange={(e) => setNewPmGroup(e.target.value as PaymentMethod)}
+                className="px-3 py-2 text-sm border border-slate-300 rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-emerald-600"
+              >
+                {PAYMENT_METHOD_ORDER.map((pm) => (
+                  <option key={pm} value={pm}>
+                    {PAYMENT_METHOD_META[pm].label}
+                  </option>
+                ))}
+              </select>
+              <input
+                type="text"
+                required
+                maxLength={60}
+                value={newPmName}
+                onChange={(e) => setNewPmName(e.target.value)}
+                placeholder={`예: ${PAYMENT_METHOD_META[newPmGroup].exampleName}`}
+                className="px-3 py-2 text-sm border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-600"
+              />
+              <input
+                type="text"
+                maxLength={200}
+                value={newPmDesc}
+                onChange={(e) => setNewPmDesc(e.target.value)}
+                placeholder={PAYMENT_METHOD_META[newPmGroup].exampleDesc}
+                className="px-3 py-2 text-sm border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-600"
+              />
+              <button
+                type="submit"
+                className="inline-flex items-center justify-center gap-1.5 px-4 py-2 bg-emerald-700 text-white text-sm font-medium rounded-lg hover:bg-emerald-800 cursor-pointer"
+              >
+                <Plus className="w-4 h-4" />
+                결제수단 등록
+              </button>
+            </div>
+          </form>
+
+          {/* Grouped Payment Methods Directory */}
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+            {PAYMENT_METHOD_ORDER.map((pmGroup, idx) => {
+              const meta = PAYMENT_METHOD_META[pmGroup];
+              const list = (state.paymentMethods || [])
+                .filter((pm) => pm.group === pmGroup)
+                .sort((a, b) => a.order - b.order);
+
+              return (
+                <div
+                  key={pmGroup}
+                  className={`bg-white border border-slate-200 rounded-xl p-5 ${
+                    idx === PAYMENT_METHOD_ORDER.length - 1 &&
+                    PAYMENT_METHOD_ORDER.length % 2 === 1
+                      ? 'lg:col-span-2'
+                      : ''
+                  }`}
+                >
+                  <div className="flex items-center justify-between border-b border-slate-200 pb-3 mb-3">
+                    <div>
+                      <h4 className="text-base font-bold text-slate-900">{meta.label}</h4>
+                      <p className="text-xs text-slate-500 mt-0.5">{meta.description}</p>
+                    </div>
+                    <span className="text-xs font-mono-num text-slate-500">
+                      {list.filter((item) => item.isActive).length} / {list.length} 활성
+                    </span>
+                  </div>
+
+                  {list.length === 0 ? (
+                    <p className="py-4 text-xs text-slate-400">
+                      등록된 세부 {meta.label} 항목이 없습니다. 위 입력창에서 추가해 보세요.
+                    </p>
+                  ) : (
+                    <div className="divide-y divide-slate-100">
+                      {list.map((pmItem) => {
+                        const isEditing = editingPmId === pmItem.id;
+                        return (
+                          <div
+                            key={pmItem.id}
+                            className="py-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2"
+                          >
+                            {isEditing ? (
+                              <div className="flex-1 flex flex-col sm:flex-row gap-2">
+                                <input
+                                  type="text"
+                                  maxLength={60}
+                                  value={editingPmName}
+                                  onChange={(e) => setEditingPmName(e.target.value)}
+                                  className="px-2.5 py-1.5 text-sm border border-slate-300 rounded-md"
+                                />
+                                <input
+                                  type="text"
+                                  maxLength={200}
+                                  value={editingPmDesc}
+                                  onChange={(e) => setEditingPmDesc(e.target.value)}
+                                  className="flex-1 px-2.5 py-1.5 text-sm border border-slate-300 rounded-md"
+                                />
+                                <button
+                                  type="button"
+                                  onClick={() => saveEditPaymentMethod(pmItem)}
+                                  className="px-3 py-1.5 bg-emerald-700 text-white text-xs rounded-md cursor-pointer"
+                                >
+                                  저장
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => setEditingPmId(null)}
+                                  className="px-3 py-1.5 bg-slate-100 text-slate-700 text-xs rounded-md cursor-pointer"
+                                >
+                                  취소
+                                </button>
+                              </div>
+                            ) : (
+                              <>
+                                <div>
+                                  <div className="flex items-center gap-2">
+                                    <span
+                                      className={`text-sm font-medium ${
+                                        pmItem.isActive
+                                          ? 'text-slate-900'
+                                          : 'text-slate-400 line-through'
+                                      }`}
+                                    >
+                                      {pmItem.name}
+                                    </span>
+                                    <span className="text-xs text-slate-400">
+                                      {pmItem.isDefault ? '기본' : '사용자 추가'}
+                                    </span>
+                                  </div>
+                                  <p className="text-xs text-slate-500 mt-0.5">
+                                    {pmItem.description}
+                                  </p>
+                                </div>
+                                <div className="flex items-center gap-2 shrink-0">
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      onUpdatePaymentMethod({
+                                        ...pmItem,
+                                        isActive: !pmItem.isActive,
+                                      })
+                                    }
+                                    className={`inline-flex items-center gap-1 px-2.5 py-1 text-xs rounded-md border cursor-pointer ${
+                                      pmItem.isActive
+                                        ? 'border-emerald-200 bg-emerald-50 text-emerald-800'
+                                        : 'border-slate-200 bg-slate-50 text-slate-500'
+                                    }`}
+                                  >
+                                    <CheckCircle2 className="w-3 h-3" />
+                                    {pmItem.isActive ? '사용중' : '비활성'}
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => startEditPaymentMethod(pmItem)}
+                                    className="p-1.5 text-slate-400 hover:text-slate-800 cursor-pointer"
+                                    title="이름/설명 수정"
+                                  >
+                                    <Edit3 className="w-3.5 h-3.5" />
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => setPendingDeletePm(pmItem)}
+                                    className="p-1.5 text-slate-400 hover:text-red-600 cursor-pointer"
+                                    title="결제수단 삭제"
+                                    aria-label={`${pmItem.name} 삭제`}
+                                  >
+                                    <Trash2 className="w-3.5 h-3.5" />
+                                  </button>
+                                </div>
+                              </>
+                            )}
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        </div>
       )}
 
       {/* Account Deletion Warning & Confirmation Modal */}
@@ -1205,9 +1569,76 @@ export const LedgerView: React.FC<LedgerViewProps> = ({
         );
       })()}
 
+      {/* Payment Method Deletion Confirmation Modal */}
+      {pendingDeletePm && (() => {
+        const linkedCount = state.entries.filter(
+          (e) => e.paymentMethodId === pendingDeletePm.id
+        ).length;
+
+        return (
+          <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/50">
+            <div
+              role="dialog"
+              aria-modal="true"
+              aria-labelledby="delete-pm-title"
+              className="bg-white border border-slate-200 rounded-xl max-w-md w-full p-6 space-y-4 shadow-xl"
+            >
+              <div className="flex items-start gap-3">
+                <div className="p-2 rounded-lg shrink-0 bg-amber-50 text-amber-700">
+                  <AlertTriangle className="w-5 h-5" />
+                </div>
+                <div className="space-y-1">
+                  <h4 id="delete-pm-title" className="text-base font-bold text-slate-900">
+                    ‘{pendingDeletePm.name}’ 결제수단 삭제
+                  </h4>
+                  <p className="text-xs text-slate-500">
+                    주항목: {pendingDeletePm.group} ·{' '}
+                    {pendingDeletePm.isActive ? '현재 사용중' : '비활성 상태'}
+                  </p>
+                </div>
+              </div>
+
+              <div className="bg-slate-50 border border-slate-200 rounded-lg p-3.5 space-y-1.5 text-xs text-slate-700">
+                {linkedCount > 0 ? (
+                  <p>
+                    이 세부 결제수단으로 기록된 내역이{' '}
+                    <strong className="font-mono-num text-slate-900">{linkedCount}건</strong>{' '}
+                    있습니다. 삭제해도 기존 가계부 내역의 금액과 주항목(
+                    <strong>{pendingDeletePm.group}</strong>)은 그대로 보존되며, 세부 연결만 해제됩니다.
+                  </p>
+                ) : (
+                  <p>이 결제수단을 삭제하시겠습니까? 삭제 후에는 되돌릴 수 없습니다.</p>
+                )}
+              </div>
+
+              <div className="flex items-center justify-end gap-2 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setPendingDeletePm(null)}
+                  className="px-4 py-2 text-xs font-medium bg-white border border-slate-300 text-slate-700 rounded-lg hover:bg-slate-50 cursor-pointer"
+                >
+                  취소
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    onDeletePaymentMethod(pendingDeletePm.id);
+                    setPendingDeletePm(null);
+                  }}
+                  className="px-4 py-2 text-xs font-semibold bg-red-700 text-white rounded-lg hover:bg-red-800 cursor-pointer"
+                >
+                  결제수단 삭제
+                </button>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
+
       {showExcelImport && (
         <CardExcelImportModal
           accounts={state.accounts}
+          paymentMethods={state.paymentMethods}
           existingEntries={state.entries}
           onImportEntries={(entries) => {
             setSelectedDayFilter(null);

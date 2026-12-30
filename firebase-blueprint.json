@@ -221,6 +221,12 @@
           "type": "string",
           "enum": ["계좌이체", "체크카드", "현금", "자동이체", "신용카드"]
         },
+        "paymentMethodId": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 128,
+          "pattern": "^([a-zA-Z0-9_\\-]+)?$"
+        },
         "memo": {
           "type": "string",
           "maxLength": 300
@@ -755,6 +761,60 @@
         "createdAt",
         "updatedAt"
       ]
+    },
+    "PaymentMethodItem": {
+      "title": "PaymentMethodItem",
+      "description": "User-managed sub-payment method (specific card or bank account) grouped under a primary payment method",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "group": {
+          "type": "string",
+          "enum": ["계좌이체", "체크카드", "현금", "자동이체", "신용카드"]
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60
+        },
+        "description": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "isDefault": {
+          "type": "boolean"
+        },
+        "isActive": {
+          "type": "boolean"
+        },
+        "order": {
+          "type": "number"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerId",
+        "group",
+        "name",
+        "description",
+        "isDefault",
+        "isActive",
+        "order",
+        "createdAt",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -773,6 +833,10 @@
     "/users/{userId}/accounts/{accountId}": {
       "schema": { "$ref": "#/entities/AccountCategory" },
       "description": "User's chart of accounts categories"
+    },
+    "/users/{userId}/paymentMethods/{paymentMethodId}": {
+      "schema": { "$ref": "#/entities/PaymentMethodItem" },
+      "description": "User's registered payment methods (specific cards and bank accounts)"
     },
     "/users/{userId}/entries/{entryId}": {
       "schema": { "$ref": "#/entities/LedgerEntry" },

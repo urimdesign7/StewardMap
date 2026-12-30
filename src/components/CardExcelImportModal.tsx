@@ -7,12 +7,13 @@ import {
   Upload,
   X,
 } from 'lucide-react';
-import { MAJOR_GROUP_META, MAJOR_GROUP_ORDER } from '../data/defaults';
+import { MAJOR_GROUP_META, MAJOR_GROUP_ORDER, PAYMENT_METHOD_ORDER } from '../data/defaults';
 import {
   AccountCategory,
   LedgerEntry,
   MajorGroupKey,
   PaymentMethod,
+  PaymentMethodItem,
 } from '../types/stewardship';
 import {
   AutoJournalizedRow,
@@ -25,21 +26,15 @@ import { formatKRW } from '../utils/finance';
 
 interface CardExcelImportModalProps {
   accounts: AccountCategory[];
+  paymentMethods?: PaymentMethodItem[];
   existingEntries: LedgerEntry[];
   onImportEntries: (entries: Omit<LedgerEntry, 'id'>[]) => void;
   onClose: () => void;
 }
 
-const PAYMENT_METHODS: PaymentMethod[] = [
-  '신용카드',
-  '체크카드',
-  '계좌이체',
-  '자동이체',
-  '현금',
-];
-
 export const CardExcelImportModal: React.FC<CardExcelImportModalProps> = ({
   accounts,
+  paymentMethods = [],
   existingEntries,
   onImportEntries,
   onClose,
@@ -65,17 +60,29 @@ export const CardExcelImportModal: React.FC<CardExcelImportModalProps> = ({
     [accounts]
   );
 
+  const activePaymentMethods = useMemo(
+    () => paymentMethods.filter((pm) => pm.isActive).sort((a, b) => a.order - b.order),
+    [paymentMethods]
+  );
+
+  const [defaultPaymentMethodId, setDefaultPaymentMethodId] = useState<string>(
+    () => activePaymentMethods.find((pm) => pm.group === '신용카드')?.id || ''
+  );
+
   const rebuildRows = (
     sheet: ParsedCardSheet,
     nextMapping: CardColumnMapping,
-    paymentFallback: PaymentMethod
+    paymentFallback: PaymentMethod,
+    paymentIdFallback: string = defaultPaymentMethodId
   ) => {
     const built = buildAutoJournalizedRows(
       sheet,
       nextMapping,
       activeAccounts,
       existingEntries,
-      paymentFallback
+      paymentFallback,
+      activePaymentMethods,
+      paymentIdFallback
     );
     setRows(built.rows);
     setSkippedSummaryCount(built.skippedSummaryCount);
@@ -138,8 +145,17 @@ export const CardExcelImportModal: React.FC<CardExcelImportModalProps> = ({
 
   const handleDefaultPaymentChange = (nextMethod: PaymentMethod) => {
     setDefaultPaymentMethod(nextMethod);
+    const firstSub = activePaymentMethods.find((pm) => pm.group === nextMethod)?.id || '';
+    setDefaultPaymentMethodId(firstSub);
     if (parsedSheet && mapping) {
-      rebuildRows(parsedSheet, mapping, nextMethod);
+      rebuildRows(parsedSheet, mapping, nextMethod, firstSub);
+    }
+  };
+
+  const handleDefaultSubPaymentChange = (nextId: string) => {
+    setDefaultPaymentMethodId(nextId);
+    if (parsedSheet && mapping) {
+      rebuildRows(parsedSheet, mapping, defaultPaymentMethod, nextId);
     }
   };
 
@@ -183,6 +199,7 @@ export const CardExcelImportModal: React.FC<CardExcelImportModalProps> = ({
       description: r.description.trim() || '카드 이용내역',
       amount: r.amount,
       paymentMethod: r.paymentMethod,
+      paymentMethodId: r.paymentMethodId || undefined,
       memo: r.memo || undefined,
     }));
     onImportEntries(payload);
@@ -277,22 +294,45 @@ export const CardExcelImportModal: React.FC<CardExcelImportModalProps> = ({
               </span>
             </div>
 
-            <div className="lg:col-span-3 border border-slate-200 rounded-xl p-3.5 flex flex-col justify-center bg-white">
-              <label className="block text-xs font-semibold text-slate-700 mb-1.5">
-                기본 결제수단
-              </label>
-              <select
-                value={defaultPaymentMethod}
-                onChange={(e) => handleDefaultPaymentChange(e.target.value as PaymentMethod)}
-                className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-emerald-600"
-              >
-                {PAYMENT_METHODS.map((pm) => (
-                  <option key={pm} value={pm}>
-                    {pm}
-                  </option>
-                ))}
-              </select>
-              <p className="text-[11px] text-slate-400 mt-1.5">
+            <div className="lg:col-span-3 border border-slate-200 rounded-xl p-3.5 flex flex-col justify-center gap-2 bg-white">
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">
+                  기본 결제수단 (주항목)
+                </label>
+                <select
+                  value={defaultPaymentMethod}
+                  onChange={(e) => handleDefaultPaymentChange(e.target.value as PaymentMethod)}
+                  className="w-full px-3 py-1.5 text-xs border border-slate-300 rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-emerald-600"
+                >
+                  {PAYMENT_METHOD_ORDER.map((pm) => (
+                    <option key={pm} value={pm}>
+                      {pm}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              {activePaymentMethods.some((pm) => pm.group === defaultPaymentMethod) && (
+                <div>
+                  <label className="block text-[11px] font-medium text-slate-600 mb-1">
+                    기본 세부 결제수단/계좌
+                  </label>
+                  <select
+                    value={defaultPaymentMethodId}
+                    onChange={(e) => handleDefaultSubPaymentChange(e.target.value)}
+                    className="w-full px-3 py-1.5 text-xs border border-slate-300 rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-emerald-600"
+                  >
+                    <option value="">미지정 ({defaultPaymentMethod})</option>
+                    {activePaymentMethods
+                      .filter((pm) => pm.group === defaultPaymentMethod)
+                      .map((pm) => (
+                        <option key={pm.id} value={pm.id}>
+                          {pm.name}
+                        </option>
+                      ))}
+                  </select>
+                </div>
+              )}
+              <p className="text-[11px] text-slate-400">
                 체크/신용 구분이 없을 때 적용됩니다.
               </p>
             </div>
@@ -569,21 +609,48 @@ export const CardExcelImportModal: React.FC<CardExcelImportModalProps> = ({
                                 </select>
                               </td>
                               <td className="py-2 px-2.5 whitespace-nowrap">
-                                <select
-                                  value={row.paymentMethod}
-                                  onChange={(e) =>
-                                    updateRow(row.rowId, {
-                                      paymentMethod: e.target.value as PaymentMethod,
-                                    })
-                                  }
-                                  className="px-2 py-1 text-xs border border-slate-300 rounded bg-white text-slate-800"
-                                >
-                                  {PAYMENT_METHODS.map((pm) => (
-                                    <option key={pm} value={pm}>
-                                      {pm}
-                                    </option>
-                                  ))}
-                                </select>
+                                <div className="flex flex-col gap-1">
+                                  <select
+                                    value={row.paymentMethod}
+                                    onChange={(e) => {
+                                      const nextPm = e.target.value as PaymentMethod;
+                                      const firstSub = activePaymentMethods.find(
+                                        (pm) => pm.group === nextPm
+                                      );
+                                      updateRow(row.rowId, {
+                                        paymentMethod: nextPm,
+                                        paymentMethodId: firstSub?.id || undefined,
+                                      });
+                                    }}
+                                    className="px-2 py-1 text-xs border border-slate-300 rounded bg-white text-slate-800"
+                                  >
+                                    {PAYMENT_METHOD_ORDER.map((pm) => (
+                                      <option key={pm} value={pm}>
+                                        {pm}
+                                      </option>
+                                    ))}
+                                  </select>
+                                  {activePaymentMethods.some((pm) => pm.group === row.paymentMethod) && (
+                                    <select
+                                      value={row.paymentMethodId || ''}
+                                      onChange={(e) =>
+                                        updateRow(row.rowId, {
+                                          paymentMethodId: e.target.value || undefined,
+                                        })
+                                      }
+                                      className="px-2 py-1 text-[11px] border border-slate-200 rounded bg-slate-50 text-slate-700 max-w-[140px]"
+                                    >
+                                      <option value="">미지정</option>
+                                      {activePaymentMethods
+                                        .filter((pm) => pm.group === row.paymentMethod)
+                                        .map((pm) => (
+                                          <option key={pm.id} value={pm.id}>
+                                            {pm.name}
+                                          </option>
+                                        ))}
+                                    </select>
+                                  )}
+                                </div>
                               </td>
                               <td className="py-2 px-2.5 text-right font-mono-num font-semibold text-slate-900 whitespace-nowrap">
                                 {row.amount.toLocaleString('ko-KR')}원

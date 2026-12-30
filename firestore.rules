@@ -164,6 +164,28 @@ service cloud.firestore {
         data.updatedAt is timestamp;
     }
 
+    function isValidPaymentMethodItem(data, userId) {
+      return data.keys().hasAll([
+          'ownerId', 'group', 'name', 'description',
+          'isDefault', 'isActive', 'order', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'ownerId', 'group', 'name', 'description',
+          'isDefault', 'isActive', 'order', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.ownerId) &&
+        data.ownerId == userId &&
+        data.ownerId == request.auth.uid &&
+        isValidPaymentMethod(data.group) &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 60 &&
+        data.description is string && data.description.size() <= 200 &&
+        data.isDefault is bool &&
+        data.isActive is bool &&
+        data.order is number && data.order >= 0 && data.order <= 10000 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
     function isValidLedgerEntry(data, userId) {
       return data.keys().hasAll([
           'ownerId', 'date', 'group', 'accountId',
@@ -172,7 +194,7 @@ service cloud.firestore {
         ]) &&
         data.keys().hasOnly([
           'ownerId', 'date', 'group', 'accountId',
-          'description', 'amount', 'paymentMethod', 'memo',
+          'description', 'amount', 'paymentMethod', 'paymentMethodId', 'memo',
           'createdAt', 'updatedAt'
         ]) &&
         isValidId(data.ownerId) &&
@@ -184,6 +206,7 @@ service cloud.firestore {
         data.description is string && data.description.size() >= 1 && data.description.size() <= 160 &&
         data.amount is number && data.amount >= 1 && data.amount <= 100000000000 &&
         isValidPaymentMethod(data.paymentMethod) &&
+        (!('paymentMethodId' in data) || (data.paymentMethodId is string && (data.paymentMethodId.size() == 0 || isValidId(data.paymentMethodId)))) &&
         data.memo is string && data.memo.size() <= 300 &&
         data.createdAt is timestamp &&
         data.updatedAt is timestamp;
@@ -534,7 +557,7 @@ service cloud.firestore {
           incoming().createdAt == existing().createdAt &&
           incoming().updatedAt == request.time &&
           incoming().diff(existing()).affectedKeys().hasOnly([
-            'date', 'group', 'accountId', 'description', 'amount', 'paymentMethod', 'memo', 'updatedAt'
+            'date', 'group', 'accountId', 'description', 'amount', 'paymentMethod', 'paymentMethodId', 'memo', 'updatedAt'
           ]) &&
           hasUserProfile(userId);
         allow delete: if isVerifiedOwner(userId) && isValidId(userId) && isValidId(entryId) && hasUserProfile(userId);
@@ -739,6 +762,31 @@ service cloud.firestore {
           ]) &&
           hasUserProfile(userId);
         allow delete: if isVerifiedOwner(userId) && isValidId(userId) && isValidId(cardUsageId) && hasUserProfile(userId);
+      }
+
+      // 12. Payment Methods Subcollection (custom cards / bank accounts grouped under primary PaymentMethod)
+      match /paymentMethods/{paymentMethodId} {
+        allow get: if isOwner(userId) && isValidId(userId) && isValidId(paymentMethodId) && hasUserProfile(userId);
+        allow list: if isOwner(userId) && existing().ownerId == request.auth.uid;
+        allow create: if isVerifiedOwner(userId) &&
+          isValidId(userId) &&
+          isValidId(paymentMethodId) &&
+          isValidPaymentMethodItem(incoming(), userId) &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time &&
+          hasUserProfile(userId);
+        allow update: if isVerifiedOwner(userId) &&
+          isValidId(userId) &&
+          isValidId(paymentMethodId) &&
+          isValidPaymentMethodItem(incoming(), userId) &&
+          incoming().ownerId == existing().ownerId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'group', 'name', 'description', 'isDefault', 'isActive', 'order', 'updatedAt'
+          ]) &&
+          hasUserProfile(userId);
+        allow delete: if isVerifiedOwner(userId) && isValidId(userId) && isValidId(paymentMethodId) && hasUserProfile(userId);
       }
     }
   }

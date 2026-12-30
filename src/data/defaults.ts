@@ -8,6 +8,8 @@ import {
   MajorGroupKey,
   MoneyMapDestination,
   OwnershipDeedState,
+  PaymentMethod,
+  PaymentMethodItem,
   StewardshipAppState,
   StewardshipPledgeState,
 } from '../types/stewardship';
@@ -110,6 +112,103 @@ export const DEFAULT_ACCOUNTS: AccountCategory[] = [
   { id: 'liv-personal', group: 'living', name: '개인/경조/회비', description: '경조사비, 소모임 회비, 개인 용돈, 선물', isDefault: true, isActive: true, order: 57 },
   { id: 'liv-culture', group: 'living', name: '문화/휴가', description: '가족 나들이, 도서·공연, 휴가 적립 및 취미', isDefault: true, isActive: true, order: 58 },
   { id: 'liv-medical', group: 'living', name: '의료/건강', description: '병원 진료비, 약국 처방, 치과, 건강관리 용품', isDefault: true, isActive: true, order: 59 },
+];
+
+export const PAYMENT_METHOD_ORDER: PaymentMethod[] = [
+  '체크카드',
+  '계좌이체',
+  '자동이체',
+  '신용카드',
+  '현금',
+];
+
+export const PAYMENT_METHOD_META: Record<
+  PaymentMethod,
+  {
+    label: string;
+    description: string;
+    exampleName: string;
+    exampleDesc: string;
+  }
+> = {
+  체크카드: {
+    label: '체크카드',
+    description: '생활비·국민·신한 등 용도별 또는 카드사별 체크카드를 등록합니다',
+    exampleName: '생활비 체크카드, 국민 체크카드',
+    exampleDesc: '예: 식료품·생활비 전용 체크카드 (국민은행 연결)',
+  },
+  계좌이체: {
+    label: '계좌이체',
+    description: '이체 및 입출금에 사용하는 은행·계좌명을 등록합니다',
+    exampleName: '국민은행 주거래 통장, 신한 급여통장',
+    exampleDesc: '예: 급여 입금 및 십일조·생활비 이체 계좌',
+  },
+  자동이체: {
+    label: '자동이체',
+    description: '관리비·보험료·적금·대출 자동납부에 연결된 은행 계좌를 등록합니다',
+    exampleName: '국민은행 고정비 통장, 카카오뱅크 모임통장',
+    exampleDesc: '예: 공과금·보험·통신비 자동출금 전용 계좌',
+  },
+  신용카드: {
+    label: '신용카드',
+    description: '카드사·상품명별 신용카드를 구분해 등록합니다',
+    exampleName: '신한 Mr.Life 카드, 국민 탄탄대로 카드',
+    exampleDesc: '예: 주유·통신·생활 할인용 신용카드',
+  },
+  현금: {
+    label: '현금',
+    description: '지갑 현금, 헌금 봉투, 비상 현금 등 현금 출처를 등록합니다',
+    exampleName: '생활 현금, 주일 헌금 봉투',
+    exampleDesc: '예: 경조사·소액 현금 및 헌금용 현금',
+  },
+};
+
+export const DEFAULT_PAYMENT_METHODS: PaymentMethodItem[] = [
+  {
+    id: 'pm-check-living',
+    group: '체크카드',
+    name: '생활비 체크카드',
+    description: '일상 생활비 및 장보기 결제용 기본 체크카드',
+    isDefault: true,
+    isActive: true,
+    order: 1,
+  },
+  {
+    id: 'pm-transfer-main',
+    group: '계좌이체',
+    name: '주거래 은행 계좌',
+    description: '급여 수령 및 계좌이체에 사용하는 기본 통장',
+    isDefault: true,
+    isActive: true,
+    order: 10,
+  },
+  {
+    id: 'pm-auto-main',
+    group: '자동이체',
+    name: '고정지출 자동이체 계좌',
+    description: '공과금·보험·적금·통신비 자동출금 기본 계좌',
+    isDefault: true,
+    isActive: true,
+    order: 20,
+  },
+  {
+    id: 'pm-credit-main',
+    group: '신용카드',
+    name: '주사용 신용카드',
+    description: '일반 생활 결제용 기본 신용카드',
+    isDefault: true,
+    isActive: true,
+    order: 30,
+  },
+  {
+    id: 'pm-cash-main',
+    group: '현금',
+    name: '보유 현금',
+    description: '현금 지출 및 헌금용 보유 현금',
+    isDefault: true,
+    isActive: true,
+    order: 40,
+  },
 ];
 
 export const DEFAULT_MONEY_MAP: MoneyMapDestination[] = [
@@ -527,6 +626,7 @@ export function createSampleState(): StewardshipAppState {
   return {
     selectedMonth: '2026-11',
     accounts: DEFAULT_ACCOUNTS,
+    paymentMethods: DEFAULT_PAYMENT_METHODS,
     entries: SAMPLE_ENTRIES,
     budgets: {
       '2026-11': { ...SAMPLE_BUDGET_2026_11 },
@@ -557,6 +657,7 @@ export function createEmptyState(startMonth?: string): StewardshipAppState {
   return {
     selectedMonth: defaultMonth,
     accounts: DEFAULT_ACCOUNTS.map((a) => ({ ...a })),
+    paymentMethods: DEFAULT_PAYMENT_METHODS.map((pm) => ({ ...pm })),
     entries: [],
     budgets: {
       [defaultMonth]: {},

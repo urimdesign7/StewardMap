@@ -15,7 +15,13 @@ import {
   where,
   writeBatch,
 } from 'firebase/firestore';
-import { DEFAULT_ACCOUNTS, DEFAULT_MONEY_MAP, DEFAULT_OWNERSHIP_DEED, DEFAULT_STEWARDSHIP_PLEDGE } from '../data/defaults';
+import {
+  DEFAULT_ACCOUNTS,
+  DEFAULT_MONEY_MAP,
+  DEFAULT_OWNERSHIP_DEED,
+  DEFAULT_PAYMENT_METHODS,
+  DEFAULT_STEWARDSHIP_PLEDGE,
+} from '../data/defaults';
 import { db, handleFirestoreError, OperationType } from '../firebase';
 import {
   AccountCategory,
@@ -29,6 +35,7 @@ import {
   MoneyMapDestination,
   OwnershipDeedState,
   PaymentMethod,
+  PaymentMethodItem,
   RepaymentPolicy,
   StewardshipAppState,
   StewardshipPledgeState,
@@ -118,6 +125,20 @@ function buildAccountCreatePayload(uid: string, a: AccountCategory) {
   };
 }
 
+function buildPaymentMethodCreatePayload(uid: string, pm: PaymentMethodItem) {
+  return {
+    ownerId: uid,
+    group: VALID_PAYMENTS.includes(pm.group) ? pm.group : '체크카드',
+    name: clampRequiredStr(pm.name, 60, '결제수단'),
+    description: clampStr(pm.description, 200),
+    isDefault: Boolean(pm.isDefault),
+    isActive: Boolean(pm.isActive),
+    order: clampNum(pm.order, 0, 10000),
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  };
+}
+
 function buildEntryCreatePayload(uid: string, e: LedgerEntry) {
   return {
     ownerId: uid,
@@ -127,6 +148,7 @@ function buildEntryCreatePayload(uid: string, e: LedgerEntry) {
     description: clampRequiredStr(e.description, 160, '내역'),
     amount: clampNum(e.amount, 1, 100000000000),
     paymentMethod: VALID_PAYMENTS.includes(e.paymentMethod) ? e.paymentMethod : '체크카드',
+    paymentMethodId: e.paymentMethodId ? sanitizeId(e.paymentMethodId, 'pm') : '',
     memo: clampStr(e.memo, 300),
     createdAt: serverTimestamp(),
     updatedAt: serverTimestamp(),
@@ -260,6 +282,14 @@ async function seedSubcollectionsFromState(uid: string, initialState: Stewardshi
     ops.push({
       ref: doc(db, 'users', uid, 'accounts', id),
       data: buildAccountCreatePayload(uid, a),
+    });
+  }
+
+  for (const pm of initialState.paymentMethods || DEFAULT_PAYMENT_METHODS) {
+    const id = sanitizeId(pm.id, 'pm');
+    ops.push({
+      ref: doc(db, 'users', uid, 'paymentMethods', id),
+      data: buildPaymentMethodCreatePayload(uid, pm),
     });
   }
 
@@ -425,6 +455,31 @@ export async function ensureUserCloudInitialized(
     } catch (error) {
       handleFirestoreError(error, OperationType.UPDATE, userPath);
     }
+
+    // Backfill default paymentMethods once for pre-existing user profiles
+    const pmColPath = `users/${user.uid}/paymentMethods`;
+    try {
+      const existingPmSnap = await getDocs(
+        query(collection(db, 'users', user.uid, 'paymentMethods'), where('ownerId', '==', user.uid), limit(1))
+      );
+      if (existingPmSnap.empty) {
+        const batch = writeBatch(db);
+        const seedItems =
+          localFallbackState.paymentMethods && localFallbackState.paymentMethods.length > 0
+            ? localFallbackState.paymentMethods
+            : DEFAULT_PAYMENT_METHODS;
+        for (const pm of seedItems) {
+          const id = sanitizeId(pm.id, 'pm');
+          batch.set(
+            doc(db, 'users', user.uid, 'paymentMethods', id),
+            buildPaymentMethodCreatePayload(user.uid, pm)
+          );
+        }
+        await batch.commit();
+      }
+    } catch (error) {
+      handleFirestoreError(error, OperationType.WRITE, pmColPath);
+    }
   }
 }
 
@@ -448,6 +503,7 @@ export function subscribeUserLedger(
   let latest: StewardshipAppState = {
     selectedMonth: sanitizeMonth(undefined),
     accounts: DEFAULT_ACCOUNTS,
+    paymentMethods: DEFAULT_PAYMENT_METHODS,
     entries: [],
     budgets: {},
     adjustments: [],
@@ -464,6 +520,7 @@ export function subscribeUserLedger(
   let readyFlags = {
     profile: false,
     accounts: false,
+    paymentMethods: false,
     entries: false,
     budgets: false,
     adjustments: false,
@@ -551,6 +608,37 @@ export function subscribeUserLedger(
     )
   );
 
+  // 2.5 Payment Methods
+  unsubs.push(
+    onSnapshot(
+      query(collection(db, 'users', uid, 'paymentMethods'), where('ownerId', '==', uid)),
+      (snap) => {
+        latest = {
+          ...latest,
+          paymentMethods: snap.docs
+            .map((docSnap) => {
+              const d = docSnap.data();
+              return {
+                id: docSnap.id,
+                group: (VALID_PAYMENTS.includes(d.group as PaymentMethod)
+                  ? d.group
+                  : '체크카드') as PaymentMethod,
+                name: String(d.name ?? ''),
+                description: String(d.description ?? ''),
+                isDefault: Boolean(d.isDefault),
+                isActive: Boolean(d.isActive),
+                order: Number(d.order ?? 0),
+              };
+            })
+            .sort((a, b) => a.order - b.order),
+        };
+        readyFlags.paymentMethods = true;
+        emit();
+      },
+      handleSnapErr(`users/${uid}/paymentMethods`, OperationType.LIST)
+    )
+  );
+
   // 3. Entries
   unsubs.push(
     onSnapshot(
@@ -569,6 +657,7 @@ export function subscribeUserLedger(
                 description: String(d.description ?? ''),
                 amount: Number(d.amount ?? 0),
                 paymentMethod: d.paymentMethod as PaymentMethod,
+                paymentMethodId: d.paymentMethodId ? String(d.paymentMethodId) : undefined,
                 memo: d.memo ? String(d.memo) : undefined,
               };
             })
@@ -875,6 +964,7 @@ export async function cloudUpdateEntry(uid: string, entry: LedgerEntry) {
       description: clampRequiredStr(entry.description, 160, '내역'),
       amount: clampNum(entry.amount, 1, 100000000000),
       paymentMethod: VALID_PAYMENTS.includes(entry.paymentMethod) ? entry.paymentMethod : '체크카드',
+      paymentMethodId: entry.paymentMethodId ? sanitizeId(entry.paymentMethodId, 'pm') : '',
       memo: clampStr(entry.memo, 300),
       updatedAt: serverTimestamp(),
     });
@@ -958,6 +1048,76 @@ export async function cloudDeleteAccountCascade(
 
   try {
     await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+export async function cloudAddPaymentMethod(
+  uid: string,
+  item: Omit<PaymentMethodItem, 'id' | 'order'>,
+  nextOrder: number
+) {
+  const id = sanitizeId(`pm-${Date.now()}`, 'pm');
+  const path = `users/${uid}/paymentMethods/${id}`;
+  try {
+    await setDoc(
+      doc(db, 'users', uid, 'paymentMethods', id),
+      buildPaymentMethodCreatePayload(uid, { ...item, id, order: nextOrder })
+    );
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, path);
+  }
+}
+
+export async function cloudUpdatePaymentMethod(uid: string, item: PaymentMethodItem) {
+  const id = sanitizeId(item.id, 'pm');
+  const path = `users/${uid}/paymentMethods/${id}`;
+  try {
+    await updateDoc(doc(db, 'users', uid, 'paymentMethods', id), {
+      group: VALID_PAYMENTS.includes(item.group) ? item.group : '체크카드',
+      name: clampRequiredStr(item.name, 60, '결제수단'),
+      description: clampStr(item.description, 200),
+      isDefault: Boolean(item.isDefault),
+      isActive: Boolean(item.isActive),
+      order: clampNum(item.order, 0, 10000),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function cloudDeletePaymentMethod(
+  uid: string,
+  paymentMethodId: string,
+  currentState: StewardshipAppState
+) {
+  const safePmId = sanitizeId(paymentMethodId, 'pm');
+  const path = `users/${uid}/paymentMethods/${safePmId}`;
+
+  const ops: Array<(batch: ReturnType<typeof writeBatch>) => void> = [
+    (b) => b.delete(doc(db, 'users', uid, 'paymentMethods', safePmId)),
+  ];
+
+  for (const e of currentState.entries) {
+    if (e.paymentMethodId === safePmId) {
+      ops.push((b) =>
+        b.update(doc(db, 'users', uid, 'entries', sanitizeId(e.id, 'entry')), {
+          paymentMethodId: '',
+          updatedAt: serverTimestamp(),
+        })
+      );
+    }
+  }
+
+  try {
+    for (let i = 0; i < ops.length; i += 400) {
+      const chunk = ops.slice(i, i + 400);
+      const batch = writeBatch(db);
+      for (const apply of chunk) apply(batch);
+      await batch.commit();
+    }
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, path);
   }
@@ -1315,6 +1475,7 @@ export async function cloudDeleteCardUsage(uid: string, id: string) {
 export async function cloudReplaceAllUserData(uid: string, nextState: StewardshipAppState) {
   const subcollections = [
     'accounts',
+    'paymentMethods',
     'entries',
     'budgets',
     'adjustments',

@@ -30,7 +30,6 @@ import {
   PanelLeftOpen,
   PiggyBank,
   Plus,
-  Presentation,
   ReceiptText,
   RotateCcw,
   ScrollText,
@@ -54,11 +53,10 @@ import { LoginView } from './components/LoginView';
 import { MoneyMapView } from './components/MoneyMapView';
 import { OwnershipDeedView } from './components/OwnershipDeedView';
 import { PledgeView } from './components/PledgeView';
-import { ProposalPptView } from './components/ProposalPptView';
 import { PWAInstallButton } from './components/PWAInstallButton';
 import { ScriptureView } from './components/ScriptureView';
 import { UserManagementView } from './components/UserManagementView';
-import { createEmptyState, createSampleState } from './data/defaults';
+import { createEmptyState, createSampleState, DEFAULT_PAYMENT_METHODS } from './data/defaults';
 import { auth, googleProvider } from './firebase';
 import {
   cloudAddAccount,
@@ -68,12 +66,14 @@ import {
   cloudAddDebtRepaymentFromLedger,
   cloudAddEntriesBatch,
   cloudAddEntry,
+  cloudAddPaymentMethod,
   cloudCheckAdminGrant,
   cloudDeleteAccountCascade,
   cloudDeleteAdjustment,
   cloudDeleteCardUsage,
   cloudDeleteDebt,
   cloudDeleteEntry,
+  cloudDeletePaymentMethod,
   cloudRecordDebtPayment,
   cloudReplaceAllUserData,
   cloudSaveMoneyMap,
@@ -86,6 +86,7 @@ import {
   cloudUpdateCardUsage,
   cloudUpdateDebt,
   cloudUpdateEntry,
+  cloudUpdatePaymentMethod,
   cloudUpdateProfileSettings,
   cloudUpsertBudgetMonth,
   ensureUserCloudInitialized,
@@ -100,6 +101,7 @@ import {
   LedgerEntry,
   MoneyMapDestination,
   OwnershipDeedState,
+  PaymentMethodItem,
   StewardshipAppState,
   StewardshipPledgeState,
   TabKey,
@@ -140,7 +142,6 @@ const NAV_ITEMS: {
   { key: 'badges', label: '청지기 배지 · 보상', group: '청지기 결단 및 말씀', icon: Award },
   { key: 'scripture', label: '재정관련 말씀', group: '청지기 결단 및 말씀', icon: BookOpen },
   { key: 'users', label: '사용자 관리', group: '관리자 메뉴', icon: Users, adminOnly: true },
-  { key: 'proposal', label: '개발 제안서 PPT', group: '관리자 메뉴', icon: Presentation, adminOnly: true },
 ];
 
 function isUrimdayEmail(email: string | null | undefined): boolean {
@@ -760,6 +761,23 @@ export default function App() {
     showToast('계정과목과 관련 자료가 모두 삭제되었습니다.');
   };
 
+  // Payment method handlers (Firestore only)
+  const handleAddPaymentMethod = (item: Omit<PaymentMethodItem, 'id' | 'order'>) => {
+    const maxOrder = stateRef.current.paymentMethods.reduce((m, pm) => Math.max(m, pm.order), 40);
+    runCloud(() => cloudAddPaymentMethod(uid, item, maxOrder + 1));
+    showToast('새 결제수단이 등록되었습니다.');
+  };
+
+  const handleUpdatePaymentMethod = (item: PaymentMethodItem) => {
+    runCloud(() => cloudUpdatePaymentMethod(uid, item));
+  };
+
+  const handleDeletePaymentMethod = (id: string) => {
+    const snapshotState = stateRef.current;
+    runCloud(() => cloudDeletePaymentMethod(uid, id, snapshotState));
+    showToast('결제수단이 삭제되었습니다.');
+  };
+
   // Budget handlers (Firestore only)
   const handleUpdateBudgetCell = (month: string, accountId: string, amount: number) => {
     const nextMonthAlloc = {
@@ -928,7 +946,13 @@ export default function App() {
         const parsed = JSON.parse(String(reader.result)) as StewardshipAppState;
         if (parsed && Array.isArray(parsed.accounts) && Array.isArray(parsed.entries)) {
           clearPendingDebounces();
-          runCloud(() => cloudReplaceAllUserData(uid, parsed));
+          const normalizedBackup: StewardshipAppState = {
+            ...parsed,
+            paymentMethods: Array.isArray(parsed.paymentMethods)
+              ? parsed.paymentMethods
+              : DEFAULT_PAYMENT_METHODS,
+          };
+          runCloud(() => cloudReplaceAllUserData(uid, normalizedBackup));
           showToast('백업 파일에서 Firestore 데이터를 복원했습니다.');
         } else {
           showToast('올바른 청지기 가계부 백업 파일이 아닙니다.');
@@ -1012,7 +1036,7 @@ export default function App() {
     visibleNavItems.some((item) => item.group === groupName)
   );
   const effectiveActiveTab: TabKey =
-    (activeTab === 'users' || activeTab === 'proposal') && !isAdminAccount
+    activeTab === 'users' && !isAdminAccount
       ? 'dashboard'
       : activeTab;
   const currentNavMeta =
@@ -1477,6 +1501,9 @@ export default function App() {
               onAddAccount={handleAddAccount}
               onUpdateAccount={handleUpdateAccount}
               onDeleteAccount={handleDeleteAccount}
+              onAddPaymentMethod={handleAddPaymentMethod}
+              onUpdatePaymentMethod={handleUpdatePaymentMethod}
+              onDeletePaymentMethod={handleDeletePaymentMethod}
               initialShowForm={ledgerOpenFormOnVisit}
               prefillAmountRequest={prefillAmountRequest}
               onNavigate={handleNavigate}
@@ -1546,13 +1573,6 @@ export default function App() {
             <ScriptureView
               verseMemos={state.verseMemos}
               onUpdateVerseMemo={handleUpdateVerseMemo}
-            />
-          )}
-
-          {effectiveActiveTab === 'proposal' && isAdminAccount && (
-            <ProposalPptView
-              state={state}
-              recordedDaysCount={recordedDaysCount}
             />
           )}
 
