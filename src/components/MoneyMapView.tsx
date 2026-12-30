@@ -305,7 +305,7 @@ export const MoneyMapView: React.FC<MoneyMapViewProps> = ({
             <div className="divide-y divide-slate-100 border border-slate-200 rounded-lg">
               {selectedDest.milestones.map((m) => {
                 const effectiveDone = getEffectiveDone(m);
-                const isAuto = Boolean(m.autoRule);
+                const isAuto = Boolean(m.autoRule && m.autoRule !== 'ledger_30_days');
                 return (
                   <div
                     key={m.id}

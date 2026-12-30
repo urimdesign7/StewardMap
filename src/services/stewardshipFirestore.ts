@@ -33,6 +33,7 @@ import {
   MajorGroupKey,
   ManagedUserRecord,
   MoneyMapDestination,
+  MoneyMapMilestone,
   OwnershipDeedState,
   PaymentMethod,
   PaymentMethodItem,
@@ -208,7 +209,7 @@ function buildMoneyMapCreatePayload(uid: string, dest: MoneyMapDestination) {
       title: clampRequiredStr(m.title, 120, '실천 과제'),
       description: clampStr(m.description, 240),
       completed: Boolean(m.completed),
-      ...(m.autoRule ? { autoRule: m.autoRule } : {}),
+      ...(m.autoRule && m.autoRule !== 'ledger_30_days' ? { autoRule: m.autoRule } : {}),
     })),
     createdAt: serverTimestamp(),
     updatedAt: serverTimestamp(),
@@ -765,7 +766,13 @@ export function subscribeUserLedger(
               subtitle: String(d.subtitle ?? ''),
               scriptureRef: String(d.scriptureRef ?? ''),
               notes: String(d.notes ?? ''),
-              milestones: Array.isArray(d.milestones) ? d.milestones : [],
+              milestones: Array.isArray(d.milestones)
+                ? (d.milestones as MoneyMapMilestone[]).map((m) =>
+                    m && m.autoRule === 'ledger_30_days'
+                      ? { ...m, autoRule: undefined }
+                      : m
+                  )
+                : [],
             } as MoneyMapDestination;
           })
           .sort((a, b) => a.step - b.step);

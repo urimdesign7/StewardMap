@@ -221,7 +221,7 @@ export const DEFAULT_MONEY_MAP: MoneyMapDestination[] = [
     milestones: [
       { id: 'mm-1-1', title: '하나님께 소유권 양도서 작성 및 서명', description: '모든 재물의 주인이 하나님이심을 고백하고 양도서에 서명합니다.', completed: true, autoRule: 'deed_signed' },
       { id: 'mm-1-2', title: '청지기 서약서 결단 및 서명', description: '성경적 재정 원칙을 삶에 적용하기로 서약합니다.', completed: true, autoRule: 'pledge_signed' },
-      { id: 'mm-1-3', title: '30일 청지기 가계부 기록', description: '30일 동안 모든 수입과 지출을 계정과목별로 빠짐없이 기록합니다.', completed: false, autoRule: 'ledger_30_days' },
+      { id: 'mm-1-3', title: '30일 청지기 가계부 기록', description: '30일 동안 모든 수입과 지출을 계정과목별로 빠짐없이 기록합니다. (무지출일 포함 수동 완료 체크)', completed: false },
       { id: 'mm-1-4', title: '월간 수입·지출 예산 세우기', description: '영기준(Zero-based) 원칙으로 월간 지출 계획을 수립합니다.', completed: true, autoRule: 'budget_created' },
       { id: 'mm-1-5', title: '1차 비상자금 100만 원 마련', description: '예기치 못한 지출로 부채가 늘지 않도록 기초 방어선을 세웁니다.', completed: false },
     ],

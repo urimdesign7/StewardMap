@@ -104,7 +104,7 @@ export function resolveMoneyMapAutoRule(
   if (!rule) return null;
   if (rule === 'deed_signed') return Boolean(state.ownershipDeed.signed);
   if (rule === 'pledge_signed') return Boolean(state.stewardshipPledge.signed);
-  if (rule === 'ledger_30_days') return bestMonthDays >= 30;
+  if (rule === 'ledger_30_days') return null;
   if (rule === 'budget_created') {
     return Object.values(state.budgets || {}).some((monthAlloc) =>
       Object.values(monthAlloc || {}).some((v) => v > 0)
